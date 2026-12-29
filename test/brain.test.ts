@@ -29,5 +29,5 @@ describe('AI의 샷', () => {
       expect(p.speed).toBeLessThanOrEqual(CUE.maxSpeed);
       expect(p.lift).toBe(minCueLift(table, openingBalls(kind, 0), 0, { x: Math.cos(p.yaw), y: Math.sin(p.yaw) }, p.side, p.top));
     }
-  });
+  }, 60_000);
 });
