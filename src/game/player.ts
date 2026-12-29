@@ -23,6 +23,8 @@ export const BENCH: Block & { h: number } = { x: 0, y: ROOM.width / 2 - 0.24, w:
 export interface Block { x: number; y: number; w: number; d: number }
 
 const BODY = 0.25;
+/** 서 있을 수 있는 자리: 쿠션 날에서 바깥으로 */
+export const WALKWAY = TABLE_EDGE + BODY;
 const WALK_SPEED = 1.8;
 /** 엎드렸을 때 눈의 위치: 키 1에 대한 비율 (큐볼 뒤로, 천 위로) */
 const STANCE_BACK = 0.38, STANCE_UP = 0.2;
@@ -41,13 +43,15 @@ export function standingPose(at: Point, yaw: number, pitch: number, cm: number):
   return { ...at, z: eyeHeight(cm), yaw, pitch, fov: 65 };
 }
 
+/** 엎드렸을 때 천에서 눈까지. h는 키(m) */
+export const stanceUp = (h: number, posture: number, lift: number) => Math.max(h * STANCE_UP * posture, h * STANCE_BACK * Math.tan(lift) + 0.14);
+
 /**
  * 엎드려 겨냥할 때의 시점. 키가 클수록 눈이 더 높고 더 뒤에 있다.
  * posture는 상체를 세운 정도(1이 기본), lift는 큐 각도다. 눈은 늘 큐보다 위에 둔다.
  */
 export function stancePose(ball: Point, yaw: number, cm: number, posture: number, lift: number, look: number): Pose {
-  const back = cm / 100 * STANCE_BACK;
-  const up = Math.max(cm / 100 * STANCE_UP * posture, back * Math.tan(lift) + 0.14);
+  const back = cm / 100 * STANCE_BACK, up = stanceUp(cm / 100, posture, lift);
   return {
     x: ball.x - Math.cos(yaw) * back,
     y: ball.y - Math.sin(yaw) * back,
@@ -65,7 +69,7 @@ export function blendPose(a: Pose, b: Pose, t: number): Pose {
 }
 
 /** 몸이 들어갈 수 없는 영역의 절반 크기 */
-const blocked = (table: Table) => ({ x: table.length / 2 + TABLE_EDGE + BODY, y: table.width / 2 + TABLE_EDGE + BODY });
+const blocked = (table: Table) => ({ x: table.length / 2 + WALKWAY, y: table.width / 2 + WALKWAY });
 
 /** 앞(forward)과 오른쪽(right)으로 걷는다. 테이블과 벽에서는 미끄러지듯 따라간다. */
 export function walk(at: Point, yaw: number, forward: number, right: number, dt: number, table: Table, blocks: readonly Block[] = []): Point {

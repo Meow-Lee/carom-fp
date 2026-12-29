@@ -7,8 +7,10 @@ import type { BallColor, Setup } from '../../shared/setups.ts';
 import { BENCH, FRIDGE, ROOM, TABLE_EDGE, TABLE_HEIGHT } from './player.ts';
 import type { AvatarPose } from '../../shared/protocol.ts';
 import { Avatar } from './avatar.ts';
+import type { Stand } from './bridge.ts';
+import { BridgeView } from './hand.ts';
 import { ChalkView } from './chalk.ts';
-import { Crowd } from './crowd.ts';
+import { Crowd, GHOST } from './crowd.ts';
 import { toThree } from './coords.ts';
 import { loadPeople } from './people.ts';
 import type { Look, People } from './people.ts';
@@ -34,6 +36,7 @@ export class Scene {
   private readonly ghost = new THREE.Mesh(new THREE.RingGeometry(0.94, 1, 48), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.7, side: THREE.DoubleSide }));
   private readonly chalk = new ChalkView(buildCue());
   private readonly drink = new DrinkView();
+  private readonly bridge = new BridgeView();
   private readonly rival = new Avatar();
   private readonly rivalCue = buildCue();
   /** 세러머니를 할 때만 보이는 내 모습 */
@@ -48,6 +51,10 @@ export class Scene {
   private quality: Quality = { scale: 1, shadows: true };
   private balls: THREE.Mesh[] = [];
   private radius = 0.03;
+  private table: Table | null = null;
+  /** 엎드려 겨냥하는 중이면 공까지의 거리 */
+  private aiming: number | null = null;
+  private readonly ahead = new THREE.Vector3();
   private readonly axis = new THREE.Vector3();
   private readonly turn = new THREE.Quaternion();
 
@@ -65,7 +72,7 @@ export class Scene {
     env.dispose();
     this.scene.background = new THREE.Color('#0d0f11');
     this.ghost.rotation.x = -Math.PI / 2;
-    this.scene.add(buildRoom(), buildFridge(), this.tableGroup, this.cue, this.guide, this.ghost, this.camera, this.rival.group, this.rivalCue, this.self.group, this.crowd.group);
+    this.scene.add(buildRoom(), buildFridge(), this.tableGroup, this.cue, this.bridge.group, this.guide, this.ghost, this.camera, this.rival.group, this.rivalCue, this.self.group, this.crowd.group);
     this.rivalCue.visible = false;
     this.camera.add(this.chalk.group, this.drink.group);
     this.setGuide(null);
@@ -81,6 +88,7 @@ export class Scene {
       }
       if (o instanceof THREE.SpotLight) o.dispose();
     });
+    this.table = setup.table;
     this.radius = setup.table.radius;
     this.tableGroup = buildTable(setup.table);
     this.lights = this.tableGroup.children.filter(o => o instanceof THREE.SpotLight);
@@ -188,19 +196,27 @@ export class Scene {
   get rivalAt(): Point | null { return this.rival.where; }
   get rivalAct(): AvatarPose['act'] { return this.rival.act; }
 
-  /** ball은 상대가 겨냥하는 공의 자리다. */
-  updateRival(dt: number, ball: Point): void {
-    const p = this.rival.update(dt);
+  /** balls는 상대가 겨냥하는 공 배치, cueBall은 그중 치는 공이다. */
+  updateRival(dt: number, balls: readonly Point[], cueBall: number): void {
+    const p = this.rival.update(dt, { table: this.table!, balls, cueBall });
     if (!p) return;
-    let tip: THREE.Vector3, toButt: THREE.Vector3;
-    if (p.cue) [tip, toButt] = this.cuePose(ball, p.cue); else ({ tip, toButt } = this.rival.heldCue());
-    this.rivalCue.visible = p.act !== 'haka';
+    const [aimTip, aimButt] = p.cue ? this.cuePose(balls[cueBall], p.cue) : [];
+    const { tip, toButt } = this.rival.holdCue(aimTip && aimButt ? { tip: aimTip, toButt: aimButt } : null);
+    const alpha = this.rival.fade(this.blocks(this.rival.spots) ? GHOST : 1, dt);
+    this.rivalCue.visible = p.act !== 'haka' && alpha > 0.6;
     this.rivalCue.position.copy(tip);
     this.rivalCue.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), toButt);
     this.rival.fit(tip, toButt);
-    // 같은 자리에 서면 상대 머리 안쪽이 화면을 덮으므로 숨긴다
-    this.rival.group.visible = toThree(p.x, p.y, p.z).distanceTo(this.camera.position) > 0.35;
     this.renderer.shadowMap.needsUpdate = true;
+  }
+
+  /** 상대가 방금 쳤다. */
+  rivalStrikes(): void { this.rival.strike(); }
+
+  /** 엎드렸을 때 큐를 받치는 내 손. shown은 자리로 들어온 정도 0~1 */
+  setBridge(stand: Stand | null, ball: Point, yaw: number, lift: number, top: number, shown: number, dt: number): void {
+    const was = this.bridge.group.visible, R = this.radius;
+    if (this.bridge.update(stand, ball, yaw, s => R * (1 + top) + s * Math.tan(lift), TABLE_HEIGHT, shown, dt) || was) this.renderer.shadowMap.needsUpdate = true;
   }
 
   /** 걸을 때는 공 배치를 가리지 않게 큐를 숨긴다. */
@@ -229,7 +245,22 @@ export class Scene {
   }
 
   /** 구경꾼이 볼 공을 알려 주고 움직인다. */
-  updateCrowd(dt: number, ball: Point) { return this.crowd.update(dt, ball, this.camera.position); }
+  updateCrowd(dt: number, ball: Point) { return this.crowd.update(dt, ball, this.blocks); }
+
+  /** 엎드려 있으면 겨냥하는 공까지의 거리를, 아니면 null을 준다. */
+  setAiming(distance: number | null): void { this.aiming = distance; }
+
+  /** 몸의 자리들 가운데 하나라도 화면을 가리는지. 겨냥할 때는 공과 그 앞쪽까지 본다. */
+  private readonly blocks = (spots: readonly THREE.Vector3[]): boolean => {
+    const { position } = this.camera, forward = this.ahead.set(0, 0, -1).applyQuaternion(this.camera.quaternion);
+    return spots.some(p => {
+      const dx = p.x - position.x, dy = p.y - position.y, dz = p.z - position.z, near = Math.hypot(dx, dy, dz);
+      if (near < 0.55) return true;
+      if (this.aiming === null) return false;
+      const along = dx * forward.x + dy * forward.y + dz * forward.z, aside = Math.sqrt(Math.max(0, near * near - along * along));
+      return along > 0 && along < this.aiming + 1.1 && aside < 0.25 + along * 0.42;
+    });
+  };
 
   render(): void {
     const { canvas, w, h } = this.size();

@@ -25,6 +25,8 @@ const SEATS: readonly Seat[] = [
 export const CROWD_BLOCKS: readonly Block[] = SEATS.map(s => s.sit ? { x: s.x, y: s.y - 0.25, w: 0.5, d: 0.9 } : { x: s.x, y: s.y, w: 0.35, d: 0.35 });
 
 const SPEED = 3.4, LEAN = 0.3, LINGER = 0.55;
+/** 화면을 가리는 사람의 진하기 */
+export const GHOST = 0.25;
 /** 난입한 사람이 서는 자리: 쿠션 날에서 바깥으로 */
 const STAND = TABLE_EDGE + 0.19;
 
@@ -66,14 +68,13 @@ export class Crowd {
   get blowing(): boolean { const r = this.raid; return r !== null && r.clock >= r.gust.t - LEAN && r.clock < r.back + 0.8; }
 
   /** ball은 눈으로 따라갈 공의 자리(물리 좌표). 이번에 난 소리를 돌려준다. */
-  update(dt: number, ball: Point, eye: THREE.Vector3): CrowdSound[] {
+  update(dt: number, ball: Point, blocks: (spots: readonly THREE.Vector3[]) => boolean): CrowdSound[] {
     this.time += dt;
     this.sounds = [];
     if (this.mood && this.time > this.mood.until) this.mood = null;
     this.members.forEach((m, i) => {
       if (this.raid?.who === i) this.charge(m, this.raid, dt); else this.watch(m, SEATS[i], i, dt, ball);
-      // 카메라와 겹치면 머리 안쪽이 화면을 덮는다
-      m.mesh.visible = Math.hypot(m.group.position.x - eye.x, m.group.position.z - eye.z) > 0.4;
+      m.fade(blocks([m.at('Head'), m.at('Chest'), m.at('Body')]) ? GHOST : 1, dt);
     });
     return this.sounds;
   }

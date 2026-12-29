@@ -86,6 +86,10 @@ export class Person {
   /** 키(m) */
   height = 1.7;
   readonly mesh: THREE.SkinnedMesh;
+  private readonly skin = material.clone();
+  /** 비쳐 보일 때 몸속이 겹쳐 보이지 않게 깊이만 먼저 그린다 */
+  private readonly mask: THREE.SkinnedMesh;
+  private alpha = 1;
   private readonly natural: number;
   private readonly bones = new Map<string, THREE.Object3D>();
   private readonly mixer: THREE.AnimationMixer;
@@ -95,6 +99,8 @@ export class Person {
   private readonly headRest: THREE.Quaternion;
   private readonly shin: [number, number];
   private gait: Gait = 'Idle_Neutral';
+  /** 동작만으로 만든 자세. 덧씌운 자세를 지우고 다음 동작을 이어 가는 데 쓴다 */
+  private readonly plain: { bone: THREE.Object3D; at: V; turn: THREE.Quaternion }[] = [];
   private readonly q = new THREE.Quaternion();
   private readonly r = new THREE.Quaternion();
 
@@ -106,11 +112,17 @@ export class Person {
     const geometry = this.mesh.geometry.clone();
     geometry.setAttribute('color', paintParts(geometry, from.colors, paint));
     this.mesh.geometry = geometry;
-    this.mesh.material = material;
+    this.mesh.material = this.skin;
     this.mesh.castShadow = true;
     // 동작에 따라 모양이 바뀌므로 넉넉한 공 하나로 화면 밖인지 가린다
     this.mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, from.height * 0.5, 0), from.height);
-    body.traverse(b => this.bones.set(b.name, b));
+    this.mask = new THREE.SkinnedMesh(geometry, new THREE.MeshBasicMaterial({ colorWrite: false, transparent: true, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2 }));
+    this.mask.bind(this.mesh.skeleton, this.mesh.bindMatrix);
+    this.mask.boundingSphere = this.mesh.boundingSphere;
+    this.mask.renderOrder = 1;
+    this.mask.visible = false;
+    this.mesh.parent!.add(this.mask);
+    body.traverse(b => { this.bones.set(b.name, b); if (b instanceof THREE.Bone) this.plain.push({ bone: b, at: b.position.clone(), turn: b.quaternion.clone() }); });
     this.group.add(body);
     this.group.updateWorldMatrix(true, true);
     this.headRest = this.bone('Head').getWorldQuaternion(new THREE.Quaternion());
@@ -123,6 +135,17 @@ export class Person {
     }
     this.mixer.setTime(Math.random() * 5);
     this.resize(heightCm);
+  }
+
+  /** 몸의 진하기를 a로 서서히 바꾼다. */
+  fade(a: number, dt: number): number {
+    this.alpha += (a - this.alpha) * (1 - Math.exp(-dt * 9));
+    if (Math.abs(a - this.alpha) < 0.01) this.alpha = a;
+    const thin = this.alpha < 1;
+    if (this.skin.transparent !== thin) { this.skin.transparent = thin; this.skin.needsUpdate = true; this.mesh.renderOrder = thin ? 2 : 0; }
+    this.skin.opacity = this.alpha;
+    this.mask.visible = thin;
+    return this.alpha;
   }
 
   resize(heightCm: number): void {
@@ -145,7 +168,10 @@ export class Person {
       a.setEffectiveWeight(now + (goal - now) * (1 - Math.exp(-dt * 10)));
       a.setEffectiveTimeScale(name === 'Walk' ? (backward ? -1 : 1) * speed / (1.35 * pace) : name === 'Run' ? speed / (3.6 * pace) : 1);
     }
+    // 바뀐 것이 없으면 뼈에 다시 쓰지 않는 믹서라, 덧씌운 자세를 먼저 지워야 한다
+    for (const p of this.plain) { p.bone.position.copy(p.at); p.bone.quaternion.copy(p.turn); }
     this.mixer.update(dt);
+    for (const p of this.plain) { p.at.copy(p.bone.position); p.turn.copy(p.bone.quaternion); }
     this.group.updateWorldMatrix(true, true);
   }
 
@@ -154,10 +180,12 @@ export class Person {
     if (k <= 0) return;
     const body = this.bone('Body');
     if (p.spine) {
-      const now = this.at('Neck').sub(this.at('Body')).normalize();
-      const turn = new THREE.Quaternion().setFromUnitVectors(now, p.spine), part = new THREE.Quaternion().slerp(turn, 0.25 * k);
-      // 등뼈를 따라 고르게 굽힌다
-      for (const name of ['Body', 'Abdomen', 'Torso', 'Chest']) this.spin(this.bone(name), part);
+      const line = () => this.at('Neck').sub(this.at('Body')).normalize(), goal = line().lerp(p.spine, k).normalize();
+      // 등뼈를 따라 고르게 굽힌다. 한 번으로는 덜 굽으므로 목이 제자리에 올 때까지 되풀이한다
+      for (let i = 0; i < 4; i++) {
+        const part = new THREE.Quaternion().slerp(new THREE.Quaternion().setFromUnitVectors(line(), goal), 0.4);
+        for (const name of ['Body', 'Abdomen', 'Torso', 'Chest']) this.spin(this.bone(name), part);
+      }
     }
     if (p.neck || p.hip) {
       const move = (p.neck ? p.neck.clone().sub(this.at('Neck')) : p.hip!.clone().sub(this.at('Body'))).multiplyScalar(k);
@@ -194,7 +222,7 @@ export class Person {
   /** 손바닥 가운데의 자리. 손에 든 물건을 그릴 때 쓴다. */
   palm(side: 'L' | 'R'): V { return this.at(`Wrist${side}`).lerp(this.at(`Middle1${side}`), 0.85); }
 
-  dispose(): void { this.mesh.geometry.dispose(); this.mesh.skeleton.dispose(); }
+  dispose(): void { this.mesh.geometry.dispose(); this.mesh.skeleton.dispose(); this.skin.dispose(); (this.mask.material as THREE.Material).dispose(); }
 
   private bone(name: string): THREE.Object3D { return this.bones.get(name)!; }
 
@@ -205,7 +233,11 @@ export class Person {
     else goal.addScaledVector(goal.clone().sub(this.at(`UpperArm${s}`)).normalize(), -size);
     const now = this.at(`Wrist${s}`), fore = now.distanceTo(this.at(`LowerArm${s}`));
     const elbow = hand.elbow ?? new THREE.Vector3(0, -0.8, 0).addScaledVector(left, out * 0.6).addScaledVector(forward, -0.5);
-    this.bend(`UpperArm${s}`, `LowerArm${s}`, fore, now.lerp(goal, k), elbow);
+    // 모델의 팔이 짧아, 모자라면 표가 나지 않을 만큼만 늘인다
+    const to = now.lerp(goal, k), shoulder = this.at(`UpperArm${s}`), full = shoulder.distanceTo(this.at(`LowerArm${s}`)) + fore;
+    const stretch = Math.min(1.3, Math.max(1, shoulder.distanceTo(to) / (full * 0.985)));
+    if (stretch > 1) { this.bone(`LowerArm${s}`).position.multiplyScalar(stretch); wrist.position.multiplyScalar(stretch); this.bone(`UpperArm${s}`).updateWorldMatrix(false, true); }
+    this.bend(`UpperArm${s}`, `LowerArm${s}`, fore * stretch, to, elbow);
     if (hand.dir) {
       const turn = new THREE.Quaternion().setFromUnitVectors(this.at(`Middle1${s}`).sub(this.at(`Wrist${s}`)).normalize(), hand.dir);
       this.spin(wrist, new THREE.Quaternion().slerp(turn, k));

@@ -1,17 +1,29 @@
 import * as THREE from 'three';
+import type { Point } from '../../shared/physics/ball.ts';
+import type { Table } from '../../shared/physics/constants.ts';
 import type { AvatarPose } from '../../shared/protocol.ts';
+import { around, takeStance } from './bridge.ts';
+import type { Stand } from './bridge.ts';
 import { toThree } from './coords.ts';
 import { buildBeer, DRINK_TIME } from './drink.ts';
 import { haka } from './haka.ts';
 import type { Hand, Look, People, Person, Posture } from './people.ts';
 import { ANKLE, frame } from './postures.ts';
 import type { Frame } from './postures.ts';
+import { TABLE_HEIGHT } from './player.ts';
+import { Rest } from './rest.ts';
 import { ease } from './shapes.ts';
 
 type V = THREE.Vector3;
 const UP = new THREE.Vector3(0, 1, 0);
 /** 마시기 시작한 뒤 seconds초에 입에 댄 정도 0~1 */
 const sipping = (seconds: number) => { const t = seconds / DRINK_TIME; return Math.min(ease((t - 0.25) / 0.15), ease((0.9 - t) / 0.12)); };
+
+/** 엎드리거나 일어나는 데 걸리는 시간(초) */
+const SETTLE = 0.6;
+/** 친 순간부터 큐가 공에 닿고, 따라 나가 멈추는 때(초)와 나가는 거리(m) */
+const HIT = 0.035, THROUGH = 0.12, FOLLOW = -0.13;
+export interface Layout { table: Table; balls: readonly Point[]; cueBall: number }
 
 /** 플레이어의 모습. 받은 눈과 발의 위치 사이에 몸을 이어 그린다. 사람 모델을 읽기 전에는 단순한 몸으로 보인다. */
 export class Avatar {
@@ -28,6 +40,19 @@ export class Avatar {
   private readonly plain = new THREE.Group();
   private person: Person | null = null;
   private wearing = '';
+  private readonly rest = new Rest();
+  /** 엎드린 정도 0~1과, 그때의 자세. body는 화면에 보이는 부드러운 자세다 */
+  private settle = 0;
+  private stand: Stand | null = null;
+  private body: (Stand & { spot: V }) | null = null;
+  /** 엎드리기 전이나 일어난 뒤의 발 자리 */
+  private walkAt: Point = { x: 0, y: 0 };
+  /** 지금 서 있는 자리 */
+  private root: Point = { x: 0, y: 0 };
+  /** 겨냥하는 큐의 마지막 자리 */
+  private aimed: { tip: V; toButt: V } | null = null;
+  /** 친 뒤 지난 시간(초)과 그때의 큐 간격 */
+  private hit: { time: number; from: number } | null = null;
   private readonly bottle = buildBeer();
   /** 지금 자세와 바로 앞 자세. 바뀔 때 둘을 섞는다 */
   private kind = 'walk';
@@ -64,12 +89,18 @@ export class Avatar {
     add(new THREE.BoxGeometry(0.025, 0.035, 0.03), skin, this.head).position.set(0, -0.025, -0.025);
     this.head.rotation.order = 'YXZ';
     this.plain.add(this.head);
-    this.group.add(this.plain, this.bottle);
+    this.group.add(this.plain, this.bottle, this.rest.group);
     this.bottle.visible = false;
     this.group.visible = false;
   }
 
-  get where(): { x: number; y: number } | null { return this.shown && { x: this.shown.fx, y: this.shown.fy }; }
+  get where(): Point | null { return this.shown && this.root; }
+  /** 화면을 가리는지 볼 몸의 자리들 */
+  get spots(): V[] { return this.person ? ['Head', 'Chest', 'Body'].map(n => this.person!.at(n)) : this.shown ? [toThree(this.shown.x, this.shown.y, this.shown.z)] : []; }
+  /** 몸의 진하기를 바꾸고 지금 값을 돌려준다. */
+  fade(a: number, dt: number): number { return this.person?.fade(a, dt) ?? 1; }
+  /** 이 사람이 방금 쳤다. 자세는 드문드문 오므로 미는 동작은 여기서 만든다. */
+  strike(): void { this.hit = { time: 0, from: this.shown?.cue?.gap ?? 0.15 }; }
   get act(): AvatarPose['act'] { return this.target?.act ?? null; }
 
   /** 사람 모델을 입힌다. */
@@ -88,11 +119,11 @@ export class Avatar {
     this.height = heightCm / 100;
     this.person?.resize(heightCm);
     if (color) this.shirt.color.set(color);
-    if (!pose) { this.shown = null; this.group.visible = false; }
+    if (!pose) { this.shown = this.stand = this.body = this.aimed = this.hit = null; this.settle = 0; this.group.visible = false; }
   }
 
-  /** 받은 자세를 향해 부드럽게 옮긴 뒤 몸을 다시 맞춘다. 보여 줄 큐의 자세를 돌려준다. */
-  update(dt: number): AvatarPose | null {
+  /** 받은 자세를 향해 부드럽게 옮긴다. layout은 이 사람이 겨냥하는 공 배치다. */
+  update(dt: number, layout: Layout | null = null): AvatarPose | null {
     const t = this.target;
     if (!t) return null;
     const k = this.shown ? 1 - Math.exp(-dt * 14) : 1, s = this.shown ?? t;
@@ -101,21 +132,65 @@ export class Avatar {
     const cue = t.cue && s.cue ? {
       yaw: turn(s.cue.yaw, t.cue.yaw), lift: mix(s.cue.lift, t.cue.lift), side: mix(s.cue.side, t.cue.side), top: mix(s.cue.top, t.cue.top), gap: mix(s.cue.gap, t.cue.gap),
     } : t.cue;
-    if (dt > 0) {
-      // 엎드리면 발의 자리가 한 번에 바뀌므로 걸을 때만 속도를 잰다
-      const dx = t.cue || s.cue ? 0 : (t.fx - s.fx) * k / dt, dy = t.cue || s.cue ? 0 : (t.fy - s.fy) * k / dt;
-      this.speed += (Math.hypot(dx, dy) - this.speed) * Math.min(1, dt * 10);
-      this.backward = dx * Math.cos(t.yaw) + dy * Math.sin(t.yaw) < -0.1;
-    }
+    if (this.hit && cue) {
+      const { time, from } = this.hit, out = Math.min(1, (time - HIT) / (THROUGH - HIT));
+      cue.gap = time < HIT ? from * (1 - time / HIT) : FOLLOW * out * (2 - out);
+      this.hit.time += dt;
+      if (time > 1.5) this.hit = null;
+    } else if (!cue) this.hit = null;
     this.acting = t.act && t.act === s.act ? this.acting + dt : 0;
     this.dt = dt;
     this.shown = {
       x: mix(s.x, t.x), y: mix(s.y, t.y), z: mix(s.z, t.z), yaw: turn(s.yaw, t.yaw), pitch: mix(s.pitch, t.pitch),
-      fx: mix(s.fx, t.fx), fy: mix(s.fy, t.fy), cue, act: t.act,
+      // 엎드리면 발의 자리가 한 번에 바뀐다. 그 사이는 step이 이어 준다
+      fx: t.cue || s.cue ? t.fx : mix(s.fx, t.fx), fy: t.cue || s.cue ? t.fy : mix(s.fy, t.fy), cue, act: t.act,
     };
+    this.step(dt, layout);
     this.group.visible = true;
     return this.shown;
   }
+
+  /** 엎드린 정도와 발의 자리를 진행한다. */
+  private step(dt: number, layout: Layout | null): void {
+    const p = this.shown!, { cue } = p, was = this.root;
+    if (cue && layout) {
+      const { table, balls, cueBall } = layout, ball = balls[cueBall];
+      const s = this.stand = takeStance(table, balls, cueBall, cue.yaw, cue.lift, cue.top, this.height * 100, this.stand);
+      const b = this.settle > 0 ? this.body : null, k = b ? 1 - Math.exp(-dt * 9) : 1, mix = (from: number, to: number) => from + (to - from) * k;
+      const feet = b ? around(b.feet, s.feet, k, table) : s.feet, hand = mix(b?.hand ?? s.hand, s.hand), under = mix(b?.under ?? s.under, s.under);
+      // 옆으로 돌아갈 때 몸이 테이블을 지나지 않게 발을 기준으로 옮긴다
+      const beside = (now: { x: number; y: number; z: number } | undefined, to: { x: number; y: number; z: number }) => now && b
+        ? { x: feet.x + mix(now.x - b.feet.x, to.x - s.feet.x), y: feet.y + mix(now.y - b.feet.y, to.y - s.feet.y), z: mix(now.z, to.z) } : to;
+      const facing = b ? b.facing + Math.atan2(Math.sin(s.facing - b.facing), Math.cos(s.facing - b.facing)) * k : s.facing;
+      this.body = { ...s, feet, hand, under, grip: mix(b?.grip ?? s.grip, s.grip), hip: beside(b?.hip, s.hip), neck: beside(b?.neck, s.neck), facing, spot: toThree(ball.x - Math.cos(cue.yaw) * hand, ball.y - Math.sin(cue.yaw) * hand, under) };
+    }
+    if (!cue) this.walkAt = { x: p.fx, y: p.fy };
+    this.settle = Math.max(0, Math.min(1, this.settle + (cue && this.body ? dt : -dt) / SETTLE));
+    this.root = this.settle > 0 && this.body && layout ? around(this.walkAt, this.body.feet, ease(this.settle / 0.6), layout.table) : { x: p.fx, y: p.fy };
+    if (this.settle === 1) this.walkAt = { x: p.fx, y: p.fy }; // 일어나면 여기로 간다
+    if (this.settle === 0) this.body = this.stand = this.aimed = null;
+    if (dt <= 0) return;
+    const dx = (this.root.x - was.x) / dt, dy = (this.root.y - was.y) / dt, fast = Math.hypot(dx, dy);
+    this.speed += ((fast > 8 ? 0 : fast) - this.speed) * Math.min(1, dt * 10);
+    this.backward = dx * Math.cos(p.yaw) + dy * Math.sin(p.yaw) < -0.1;
+  }
+
+  /** 지금 화면에 보일 큐: 서서 든 자리와 겨냥하는 자리(aim)를 엎드린 정도로 섞는다. */
+  holdCue(aim: { tip: V; toButt: V } | null): { tip: V; toButt: V } {
+    const held = this.heldCue();
+    if (aim) this.aimed = aim;
+    const k = ease((this.settle - 0.25) / 0.65);
+    if (!this.aimed || k === 0) return held;
+    if (k === 1) return this.aimed;
+    const turn = new THREE.Quaternion().slerp(new THREE.Quaternion().setFromUnitVectors(held.toButt, this.aimed.toButt), k);
+    // 쥔 손을 기준으로 돌려야 큐가 자연스럽게 눕는다
+    const grip = (c: { tip: V; toButt: V }, d: number) => c.tip.clone().addScaledVector(c.toButt, d), d = 0.5 + (this.gripAt - 0.5) * k;
+    const toButt = held.toButt.clone().applyQuaternion(turn);
+    return { tip: grip(held, 0.5).lerp(grip(this.aimed, this.gripAt), k).addScaledVector(toButt, -d), toButt };
+  }
+
+  /** 팁에서 오른손까지. 자세를 고를 때는 공 중심부터 쟀다 */
+  private get gripAt(): number { return (this.body?.grip ?? 1.06) - 0.07; }
 
   /** tip과 toButt는 이 사람이 든 큐의 팁 위치와 손잡이 방향(three 좌표)이다. */
   fit(tip: V, toButt: V): void {
@@ -150,16 +225,16 @@ export class Avatar {
   }
 
   private fitPerson(person: Person, tip: V, toButt: V): void {
-    const p = this.shown!, h = this.height, feet = toThree(p.fx, p.fy, 0);
-    person.place(feet.x, feet.z, p.yaw);
+    const p = this.shown!, h = this.height, feet = toThree(this.root.x, this.root.y, 0), { body, settle } = this;
+    const yaw = body ? p.yaw + Math.atan2(Math.sin(body.facing - p.yaw), Math.cos(body.facing - p.yaw)) * ease(settle / 0.6) : p.yaw;
+    person.place(feet.x, feet.z, yaw);
     person.animate(this.dt, this.speed, this.backward);
 
     const f = frame(feet.x, feet.z, p.yaw, h), along = (d: number) => tip.clone().addScaledVector(toButt, d);
-    const kind = p.cue ? 'stance' : p.act ?? 'walk', look = { yaw: p.yaw, pitch: p.pitch };
+    const kind = p.act ?? 'walk', look = { yaw: p.yaw, pitch: p.pitch };
     const grip = { at: along(0.5), dir: f.dir(-0.25, 0, 1), palm: f.dir(-1, 0, 0), fist: true };
     let next: Posture = { look, hands: [null, grip] };
-    if (p.cue) next = this.stance(tip, toButt, look);
-    else if (p.act === 'chalk') {
+    if (p.act === 'chalk') {
       const rub = 0.006 * Math.sin(this.acting * 14);
       next = { look: { yaw: p.yaw, pitch: -0.35 }, hands: [{ at: along(0.42), dir: f.dir(0.3, 0, 1), palm: f.dir(1, 0, 0), fist: true }, { at: along(-0.012).addScaledVector(f.dir(1, 0, 0), 0.02 + rub), dir: f.dir(-0.7, 0.1, 0.7), palm: f.dir(0, -1, 0), fist: true }] };
     } else if (p.act === 'haka') next = haka(f, p.yaw, this.acting);
@@ -171,6 +246,8 @@ export class Avatar {
     const k = ease(this.blend);
     if (k < 1) person.pose(this.past, 1 - k);
     person.pose(next, k);
+    if (body && settle > 0) this.stoop(person, body, tip, toButt);
+    this.rest.show(body?.bridge === 'rest' ? ease((settle - 0.6) / 0.3) : 0);
 
     this.bottle.visible = p.act === 'beer';
     if (p.act === 'beer') {
@@ -180,23 +257,33 @@ export class Avatar {
     }
   }
 
-  /** 엎드려 겨냥하는 몸. 왼손은 천 위에서 큐를 받치고 오른팔은 팔꿈치를 들어 큐를 쥔다. */
-  private stance(tip: V, toButt: V, look: { yaw: number; pitch: number }): Posture {
-    const p = this.shown!, h = this.height, eye = toThree(p.x, p.y, p.z), f = frame(p.fx, -p.fy, p.yaw, h);
-    const front = f.dir(0, 0, 1), cp = Math.cos(p.pitch), sp = Math.sin(p.pitch);
-    const neck = eye.addScaledVector(f.dir(0, cp, -sp), -0.075 * h).addScaledVector(f.dir(0, sp, cp), -0.06 * h).add(new THREE.Vector3(0, -0.03 * h, 0)).addScaledVector(front, -0.02 * h);
-    const length = 0.352 * h, up = Math.min(length * 0.98, Math.max(0.05, neck.y - 0.45 * h)), back = Math.sqrt(length * length - up * up);
-    const along = (d: number) => tip.clone().addScaledVector(toButt, d);
-    // 공이 가까우면 골반이 뒤로 빠지므로 발도 따라 물러선다
-    const step = Math.min(0, neck.clone().sub(f.at(0, 0, 0)).dot(front) / h - back / h + 0.08);
-    return {
-      neck, spine: f.dir(0, up, back), look, knees: 0.1,
-      feet: [f.at(-0.09, ANKLE, step + 0.1), f.at(0.1, ANKLE, step - 0.1)],
-      hands: [
-        { at: along(0.2).add(new THREE.Vector3(0, -0.018, 0)), dir: f.dir(0.25, -0.12, 1), palm: f.dir(0, -1, 0) },
-        { at: along(1.02), dir: f.dir(-0.1, -1, 0.05), palm: f.dir(-1, 0, 0), fist: true, elbow: f.dir(0.35, 1, -0.6) },
-      ],
-    };
+  /** 내딛기, 허리 굽히기, 손 짚기를 차례로 이어 엎드린다. 일어날 때는 거꾸로다. */
+  private stoop(person: Person, s: Stand & { spot: V }, tip: V, toButt: V): void {
+    const h = this.height, yaw = Math.atan2(toButt.z, -toButt.x), f = frame(0, 0, yaw, h), own = frame(0, 0, s.facing, h);
+    const bend = ease((this.settle - 0.2) / 0.6), reach = ease((this.settle - 0.45) / 0.55);
+    const hip = toThree(s.hip.x, s.hip.y, s.hip.z), neck = toThree(s.neck.x, s.neck.y, s.neck.z), feet = toThree(s.feet.x, s.feet.y, 0);
+    person.pose({
+      hip, spine: neck.clone().sub(hip).normalize(), knees: 0.12,
+      feet: [own.at(-0.075, ANKLE, 0.1).add(feet), own.at(0.075, ANKLE, -0.1).add(feet)],
+    }, bend);
+
+    const grip = tip.clone().addScaledVector(toButt, 0.5 + (this.gripAt - 0.5) * ease((this.settle - 0.25) / 0.65));
+    // 팔꿈치는 어깨 뒤로 높이 두고 팔뚝을 늘어뜨린다. 큐가 움직이면 팔뚝만 흔들린다
+    const right: Hand = s.bridge === 'rest'
+      ? { at: grip, dir: f.dir(-0.5, -0.5, 0.7), palm: f.dir(-0.6, -0.7, 0), fist: true, elbow: f.dir(1, 0.1, -0.5) }
+      : { at: grip, dir: f.dir(-0.1, -1, 0.05), palm: f.dir(-1, 0, 0), fist: true, elbow: f.dir(0.45, 1, -0.7) };
+    let left: Hand;
+    if (s.bridge === 'rest') {
+      // 레스트의 손잡이 쪽을 왼손으로 누른다
+      const hold = neck.clone().addScaledVector(s.spot.clone().sub(neck).setY(0).normalize(), 0.2 * h).addScaledVector(f.dir(-1, 0, 0), 0.06 * h).setY(s.under + 0.075);
+      this.rest.place(s.spot, hold);
+      left = { at: hold, dir: f.dir(0.5, -0.25, 1), palm: f.dir(0, -1, 0), fist: true };
+    } else if (s.bridge === 'high') left = { at: s.spot.clone().addScaledVector(f.dir(-0.1, 0, -1), 0.085).add(new THREE.Vector3(0, 0.075, 0)), dir: f.dir(0.15, -0.8, 0.7), palm: f.dir(0, -0.6, -0.7) };
+    else left = { at: s.spot.clone().addScaledVector(f.dir(-0.05, 0, -1), 0.1).add(new THREE.Vector3(0, 0.02, 0)), dir: f.dir(0.3, -0.06, 1), palm: f.dir(0, -1, 0) };
+    left.elbow = f.dir(-0.7, -0.5, -0.2);
+    person.pose({ hands: [null, right] });
+    const far = Math.hypot(s.spot.x - neck.x, s.spot.z - neck.z) + 0.5;
+    person.pose({ hands: [left, null], look: { yaw, pitch: -Math.atan2(neck.y + 0.08 * h - TABLE_HEIGHT, far) } }, reach);
   }
 
   private drinking(f: Frame, grip: Hand): Posture {
@@ -210,9 +297,9 @@ export class Avatar {
 
   /** 서 있을 때 큐를 드는 자리 */
   heldCue(): { tip: V; toButt: V } {
-    const p = this.shown!, cos = Math.cos(p.yaw), sin = Math.sin(p.yaw);
-    if (p.act === 'chalk') return { tip: toThree(p.x + cos * 0.38, p.y + sin * 0.38, p.z - 0.18), toButt: toThree(cos * 0.1, sin * 0.1, -1).normalize() };
-    return { tip: toThree(p.x + sin * 0.34 + cos * 0.2, p.y - cos * 0.34 + sin * 0.2, 1.42), toButt: new THREE.Vector3(0, -1, 0) };
+    const p = this.shown!, { x, y } = this.root, cos = Math.cos(p.yaw), sin = Math.sin(p.yaw);
+    if (p.act === 'chalk') return { tip: toThree(x + cos * 0.38, y + sin * 0.38, p.z - 0.18), toButt: toThree(cos * 0.1, sin * 0.1, -1).normalize() };
+    return { tip: toThree(x + sin * 0.34 + cos * 0.2, y - cos * 0.34 + sin * 0.2, 1.42), toButt: new THREE.Vector3(0, -1, 0) };
   }
 
   private stretch(m: THREE.Mesh, top: V, bottom: V): void {

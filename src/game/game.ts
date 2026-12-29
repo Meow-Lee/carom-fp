@@ -23,11 +23,13 @@ import type { Call } from './call.ts';
 import { CHALK_STROKES, CHALK_TIME } from './chalk.ts';
 import { CROWD_BLOCKS } from './crowd.ts';
 import { DRINK_TIME, GULPS, OPEN_AT } from './drink.ts';
+import { riseFrom, takeStance } from './bridge.ts';
+import type { Stand } from './bridge.ts';
 import { HAKA_BEATS, HAKA_TIME } from './haka.ts';
 import { playerLooks } from './people.ts';
 import { Playback } from './playback.ts';
 import type { Net } from './net.ts';
-import { atFridge, BENCH, blendPose, FRIDGE, stancePose, ROOM, standBehind, standingPose, TABLE_EDGE, walk } from './player.ts';
+import { atFridge, BENCH, blendPose, FRIDGE, stancePose, ROOM, standingPose, TABLE_EDGE, walk, WALKWAY } from './player.ts';
 import type { Block, Pose } from './player.ts';
 import { FrameWatch, LEVELS } from './quality.ts';
 import { Scene } from './scene.ts';
@@ -55,8 +57,6 @@ interface Online {
   outcome: ShotResult | null;
   /** 내 화면의 재생은 끝났지만 서버의 판정이 아직 오지 않음 */
   waiting: boolean;
-  /** 상대가 겨냥하는 공의 자리 */
-  rivalBall: Point;
   sent: number;
   lastPose: string;
 }
@@ -186,6 +186,8 @@ export class Game {
   private top = 0;
   private lift = 0;
   private stancePoint: Point = { x: 0, y: 0 };
+  /** 엎드린 몸과 손의 자리 */
+  private stand: Stand | null = null;
   private stroke = new Stroke();
   /** 친 뒤 큐가 따라 나가는 동안 남은 시간 */
   private follow = 0;
@@ -364,7 +366,7 @@ export class Game {
       this.quit();
       this.setKind(s.options.kind);
       if (s.you === 1) { this.at = { x: 2.1, y: 1.5 }; this.yaw = 0.62 + Math.PI; }
-      this.online = { net: this.net, you: s.you, clockEnd: null, paused: false, left: 0, outcome: null, waiting: false, rivalBall: s.balls[1 - s.you], sent: 0, lastPose: '' };
+      this.online = { net: this.net, you: s.you, clockEnd: null, paused: false, left: 0, outcome: null, waiting: false, sent: 0, lastPose: '' };
       this.scene.setRival(null, rival.height);
       const looks = playerLooks([s.seats[0].nick, s.seats[1]!.nick]);
       this.scene.setLooks(looks[s.you], looks[1 - s.you]);
@@ -390,7 +392,7 @@ export class Game {
     if (!o) return;
     // 화면이 뒤처져 앞 샷을 아직 재생 중이면 먼저 끝낸다
     if (o.outcome) { this.playback = null; this.settle(); }
-    if (r.by !== o.you) this.launch(r.shot, r.gust);
+    if (r.by !== o.you) { this.launch(r.shot, r.gust); this.scene.rivalStrikes(); }
     else if (this.playback && (r.gust || !!r.shot.slip !== this.miscue)) {
       // 이미 재생하고 있는 내 샷에 바람을 끼워 넣는다. 불기 전까지의 궤적은 같다.
       // 치는 순간 술이 깨거나 해서 삑사리 여부가 서버와 달랐을 때도 서버의 결과로 바꾼다
@@ -410,7 +412,7 @@ export class Game {
     const o = this.online;
     if (!o || now - o.sent < POSE_EVERY) return;
     const r = (v: number) => Math.round(v * 1000) / 1000;
-    const feet = this.mode === 'stance' ? standBehind(this.stancePoint, this.aim, this.setup.table) : this.at;
+    const feet = this.mode === 'stance' && this.stand ? riseFrom(this.stand, this.setup.table, WALKWAY) : this.at;
     const p: AvatarPose = {
       x: r(pose.x), y: r(pose.y), z: r(pose.z), yaw: r(pose.yaw), pitch: r(pose.pitch), fx: r(feet.x), fy: r(feet.y), act: this.act?.kind ?? null,
       cue: this.mode === 'stance' ? { yaw: r(this.aim), lift: r(this.lift), side: r(this.side), top: r(this.top), gap: r(gap) } : null,
@@ -498,6 +500,7 @@ export class Game {
     this.aim = Math.atan2(ball.y - this.at.y, ball.x - this.at.x);
     this.look = this.side = this.top = 0;
     this.miscue = false;
+    this.stand = null;
     this.updateLift();
   }
 
@@ -506,13 +509,14 @@ export class Game {
     this.follow = 0;
     if (this.mode !== 'stance') return;
     this.mode = 'walk';
-    this.at = standBehind(this.stancePoint, this.aim, this.setup.table);
+    if (this.stand) this.at = riseFrom(this.stand, this.setup.table, WALKWAY);
     this.yaw = this.aim;
     this.pitch = -0.45;
   }
 
   private updateLift(): void {
     this.lift = minCueLift(this.setup.table, this.balls, this.cue, { x: Math.cos(this.aim), y: Math.sin(this.aim) }, this.side, this.top);
+    this.stand = takeStance(this.setup.table, this.balls, this.cue, this.aim, this.lift, this.top, this.height, this.stand, true);
   }
 
   private shoot(speed: number): void {
@@ -697,14 +701,15 @@ export class Game {
     if (this.playback) this.play(this.online ? gap / 1000 : dt, pose);
     this.scene.setCamera(view);
     const tip = this.follow > 0 ? -0.12 * Math.min(1, (0.45 - this.follow) / 0.08) : this.stroke.gap;
+    this.scene.setAiming(this.mode === 'stance' ? Math.hypot(pose.x - this.stancePoint.x, pose.y - this.stancePoint.y) : null);
     if (this.online) {
-      if (!this.playback) this.online.rivalBall = this.balls[1 - this.online.you];
-      this.scene.updateRival(dt, this.online.rivalBall);
+      this.scene.updateRival(dt, this.playback ? this.from : this.balls, 1 - this.online.you);
       this.sendPose(now, pose, tip);
     }
     if (this.mode === 'stance') {
       this.scene.aimCue(this.stancePoint, this.aim, this.lift, this.side, this.top, tip);
     } else this.scene.hideCue();
+    this.scene.setBridge(this.mode === 'stance' ? this.stand : null, this.stancePoint, this.aim, this.lift, this.top, (this.crouch - 0.5) * 2, dt);
     const { act } = this;
     this.scene.setChalk(act?.kind === 'chalk' ? act.time / CHALK_TIME : null);
     this.scene.setDrink(act?.kind === 'beer' ? act.time / DRINK_TIME : null);
