@@ -307,6 +307,11 @@ export class Avatar {
     return { tip: toThree(x + sin * 0.34 + cos * 0.2, y - cos * 0.34 + sin * 0.2, 1.42), toButt: new THREE.Vector3(0, -1, 0) };
   }
 
+  dispose(): void {
+    this.person?.dispose();
+    this.group.traverse(o => { if (o instanceof THREE.Mesh && !(o instanceof THREE.SkinnedMesh)) { o.geometry.dispose(); for (const m of [o.material].flat()) m.dispose(); } });
+  }
+
   private stretch(m: THREE.Mesh, top: V, bottom: V): void {
     const d = top.clone().sub(bottom), length = Math.max(0.001, d.length());
     m.position.copy(bottom).addScaledVector(d, 0.5);

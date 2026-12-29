@@ -3,7 +3,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { BUTT_RADIUS, CUE_LENGTH, CUSHION_WIDTH, RAIL_TOP, TIP_RADIUS } from '../../shared/cue-lift.ts';
 import type { Point } from '../../shared/physics/ball.ts';
 import type { Table } from '../../shared/physics/constants.ts';
-import type { BallColor, Setup } from '../../shared/setups.ts';
+import type { BallColor, BallIndex, Setup } from '../../shared/setups.ts';
 import { BENCH, FRIDGE, ROOM, TABLE_EDGE, TABLE_HEIGHT } from './player.ts';
 import type { AvatarPose } from '../../shared/protocol.ts';
 import { Avatar } from './avatar.ts';
@@ -25,6 +25,9 @@ import type { Quality } from './quality.ts';
 const COLORS: Record<BallColor, [string, string]> = { white: ['#f3efe2', '#c3322c'], yellow: ['#f2c21b', '#c3322c'], red: ['#c8201c', '#f3efe2'] };
 const LAMP_HEIGHT = 2.15;
 
+/** 온라인의 다른 플레이어. ball은 엎드리기 시작할 때 치던 공이다 */
+interface Rival { seat: number; look: Look; avatar: Avatar; cue: THREE.Group; label: Label; ball: BallIndex; aiming: boolean }
+
 export class Scene {
   /** 그래픽 장치 이름과, CPU로 그리는 환경인지 여부 */
   readonly gpu: string;
@@ -38,14 +41,11 @@ export class Scene {
   private readonly chalk = new ChalkView(buildCue());
   private readonly drink = new DrinkView();
   private readonly bridge = new BridgeView();
-  private readonly rival = new Avatar();
-  private readonly rivalCue = buildCue();
-  private readonly rivalLabel = new Label();
+  private rivals: Rival[] = [];
   /** 세러머니를 할 때만 보이는 내 모습 */
   private readonly self = new Avatar();
   readonly crowd = new Crowd();
   private people: People | null = null;
-  private rivalLook: Look | null = null;
   private selfLook: Look = 'hoodie';
   private tableGroup = new THREE.Group();
   private lights: THREE.SpotLight[] = [];
@@ -74,8 +74,7 @@ export class Scene {
     env.dispose();
     this.scene.background = new THREE.Color('#0d0f11');
     this.ghost.rotation.x = -Math.PI / 2;
-    this.scene.add(buildRoom(), buildFridge(), this.tableGroup, this.cue, this.bridge.group, this.guide, this.ghost, this.camera, this.rival.group, this.rivalCue, this.rivalLabel.sprite, this.self.group, this.crowd.group);
-    this.rivalCue.visible = false;
+    this.scene.add(buildRoom(), buildFridge(), this.tableGroup, this.cue, this.bridge.group, this.guide, this.ghost, this.camera, this.self.group, this.crowd.group);
     this.camera.add(this.chalk.group, this.drink.group);
     this.setGuide(null);
     void this.loadPeople();
@@ -173,11 +172,32 @@ export class Scene {
 
   private dress(): void {
     if (!this.people) return;
-    if (this.rivalLook) this.rival.wear(this.people, this.rivalLook);
+    for (const r of this.rivals) r.avatar.wear(this.people, r.look);
     this.self.wear(this.people, this.selfLook);
   }
 
-  setLooks(self: Look, rival: Look | null): void { this.selfLook = self; this.rivalLook = rival; this.dress(); }
+  setLook(self: Look): void { this.selfLook = self; this.dress(); }
+
+  /** 다른 플레이어를 모두 새로 정한다. 자세를 받기 전에는 보이지 않는다. */
+  setRivals(list: readonly { seat: number; name: string; height: number; look: Look }[]): void {
+    for (const r of this.rivals) {
+      this.scene.remove(r.avatar.group, r.cue, r.label.sprite);
+      r.avatar.dispose(); r.label.dispose();
+      r.cue.traverse(o => { if (o instanceof THREE.Mesh) { o.geometry.dispose(); o.material.dispose(); } });
+    }
+    this.rivals = list.map(({ seat, name, height, look }) => {
+      const r: Rival = { seat, look, avatar: new Avatar(), cue: buildCue(), label: new Label(), ball: 0, aiming: false };
+      r.avatar.set(null, height);
+      r.cue.visible = false;
+      r.label.setName(name);
+      this.scene.add(r.avatar.group, r.cue, r.label.sprite);
+      return r;
+    });
+    this.renderer.shadowMap.needsUpdate = true;
+    this.dress();
+  }
+
+  private rival(seat: number): Rival | undefined { return this.rivals.find(r => r.seat === seat); }
 
   /** 세러머니를 하는 내 모습. 끝나면 null */
   setSelf(pose: AvatarPose | null, height: number, dt: number): void {
@@ -189,38 +209,45 @@ export class Scene {
     this.self.fit(tip, toButt);
   }
 
-  /** 상대의 새 자세를 받는다. null이면 숨긴다. */
-  setRival(pose: AvatarPose | null, height?: number): void {
-    this.rival.set(pose, height);
-    if (!pose) this.rivalLabel.sprite.visible = false;
-    if (!pose && this.rivalCue.visible) { this.rivalCue.visible = false; this.renderer.shadowMap.needsUpdate = true; }
+  /** 새 자세를 받는다. null이면 숨긴다. ball은 지금 칠 공이다. */
+  setRival(seat: number, pose: AvatarPose | null, ball: BallIndex = 0): void {
+    const r = this.rival(seat);
+    if (!r) return;
+    // 차례가 막 바뀌어도 일어날 때까지는 치던 공을 겨냥한 채로 둔다
+    if (pose?.cue && !r.aiming) r.ball = ball;
+    r.aiming = !!pose?.cue;
+    r.avatar.set(pose);
+    if (pose) return;
+    r.label.sprite.visible = false;
+    if (r.cue.visible) { r.cue.visible = false; this.renderer.shadowMap.needsUpdate = true; }
   }
 
-  /** 상대가 서 있는 자리(물리 좌표)와 하고 있는 동작 */
-  get rivalAt(): Point | null { return this.rival.where; }
-  get rivalAct(): AvatarPose['act'] { return this.rival.act; }
+  /** 서 있는 자리(물리 좌표)와 하고 있는 동작 */
+  rivalAt(seat: number): Point | null { return this.rival(seat)?.avatar.where ?? null; }
+  rivalAct(seat: number): AvatarPose['act'] { return this.rival(seat)?.avatar.act ?? null; }
 
-  /** balls는 상대가 겨냥하는 공 배치, cueBall은 그중 치는 공이다. */
-  updateRival(dt: number, balls: readonly Point[], cueBall: number): void {
-    const p = this.rival.update(dt, { table: this.table!, balls, cueBall });
-    if (!p) return;
-    const [aimTip, aimButt] = p.cue ? this.cuePose(balls[cueBall], p.cue) : [];
-    const { tip, toButt } = this.rival.holdCue(aimTip && aimButt ? { tip: aimTip, toButt: aimButt } : null);
-    const alpha = this.rival.fade(this.blocks(this.rival.spots) ? GHOST : 1, dt);
-    this.rivalCue.visible = p.act !== 'haka' && alpha > 0.6;
-    this.rivalCue.position.copy(tip);
-    this.rivalCue.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), toButt);
-    this.rival.fit(tip, toButt);
-    this.rivalLabel.update(this.rival.crown, this.camera, alpha, dt);
-    this.renderer.shadowMap.needsUpdate = true;
+  /** balls는 겨냥하는 공 배치다. */
+  updateRivals(dt: number, balls: readonly Point[]): void {
+    for (const { avatar, cue, label, ball } of this.rivals) {
+      const p = avatar.update(dt, { table: this.table!, balls, cueBall: ball });
+      if (!p) continue;
+      const [aimTip, aimButt] = p.cue ? this.cuePose(balls[ball], p.cue) : [];
+      const { tip, toButt } = avatar.holdCue(aimTip && aimButt ? { tip: aimTip, toButt: aimButt } : null);
+      const alpha = avatar.fade(this.blocks(avatar.spots) ? GHOST : 1, dt);
+      cue.visible = p.act !== 'haka' && alpha > 0.6;
+      cue.position.copy(tip);
+      cue.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), toButt);
+      avatar.fit(tip, toButt);
+      label.update(avatar.crown, this.camera, alpha, dt);
+      this.renderer.shadowMap.needsUpdate = true;
+    }
   }
 
-  nameRival(name: string): void { this.rivalLabel.setName(name); }
-  /** 상대가 한 말을 머리 위에 띄운다. */
-  rivalSays(text: string): void { this.rivalLabel.say(text); }
+  /** 말한 사람의 머리 위에 띄운다. */
+  rivalSays(seat: number, text: string): void { this.rival(seat)?.label.say(text); }
 
-  /** 상대가 방금 쳤다. */
-  rivalStrikes(): void { this.rival.strike(); }
+  /** 이 사람이 방금 쳤다. */
+  rivalStrikes(seat: number): void { this.rival(seat)?.avatar.strike(); }
 
   /** 엎드렸을 때 큐를 받치는 내 손. shown은 자리로 들어온 정도 0~1 */
   setBridge(stand: Stand | null, ball: Point, yaw: number, lift: number, top: number, shown: number, dt: number): void {
@@ -286,7 +313,7 @@ export class Scene {
     return { canvas, w: Math.max(1, Math.round(canvas.clientWidth * ratio)), h: Math.max(1, Math.round(canvas.clientHeight * ratio)) };
   }
 
-  dispose(): void { this.rivalLabel.dispose(); this.renderer.dispose(); }
+  dispose(): void { this.setRivals([]); this.renderer.dispose(); }
 }
 
 /** 게임 화면을 만들기 전에 어떤 장치로 그리게 될지 알아본다. */

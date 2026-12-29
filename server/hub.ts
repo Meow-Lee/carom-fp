@@ -1,4 +1,4 @@
-import { CLOSE_REPLACED, parseClient } from '../shared/protocol.ts';
+import { CLOSE_REPLACED, parseClient, VERSION } from '../shared/protocol.ts';
 import type { ClientMsg, ServerMsg } from '../shared/protocol.ts';
 import { cleanNick, randomText } from './players.ts';
 import type { Player, Players } from './players.ts';
@@ -101,6 +101,11 @@ export class Hub {
   private reply(conn: Conn, msg: ServerMsg): void { conn.socket.send(JSON.stringify(msg)); }
 
   private handle(conn: Conn, msg: ClientMsg): void {
+    if ((msg.type === 'register' || msg.type === 'hello') && msg.v !== VERSION) {
+      // 배포하기 전에 열어 둔 화면이다. 하던 경기는 이미 없어졌다
+      this.reply(conn, { type: 'closed' });
+      return this.reply(conn, { type: 'denied', reason: 'version', message: '게임이 새 버전으로 바뀌었습니다. 새로고침(F5)해 주세요.' });
+    }
     if (msg.type === 'register') return this.register(conn, msg.nick);
     if (msg.type === 'hello') return this.hello(conn, msg.code);
     if (msg.type === 'peek') return this.peek(conn, msg.room);
@@ -118,7 +123,7 @@ export class Hub {
       case 'create': {
         if (room) return;
         if (this.rooms.size >= MAX_ROOMS) return this.reply(conn, { type: 'denied', reason: 'busy', message: '지금은 방이 가득 찼습니다. 잠시 뒤 다시 해 주세요.' });
-        const made = new Room(randomText(8), msg.options, this.records, (id, m) => { const c = this.online.get(id); if (c) this.reply(c, m); }, r => this.forget(r));
+        const made = new Room(randomText(8), msg.options, this.records, (id, m) => { const c = this.online.get(id); if (c) this.reply(c, m); }, (r, id) => { this.roomOf.delete(id); if (r.empty) this.rooms.delete(r.id); });
         this.rooms.set(made.id, made);
         this.roomOf.set(player.id, made);
         return made.add(player, msg.target, msg.height);
@@ -130,6 +135,8 @@ export class Hub {
         this.roomOf.set(player.id, target);
         return target.add(player, msg.target, msg.height);
       }
+      case 'start': return room?.start(player.id);
+      case 'teams': return room?.mixTeams(player.id);
       case 'leave': return room?.leave(player.id);
       case 'resign': return room?.resign(player.id);
       case 'rematch': return room?.rematch(player.id);
@@ -178,12 +185,7 @@ export class Hub {
 
   private peek(conn: Conn, id: string): void {
     const room = this.rooms.get(id.toUpperCase());
-    this.reply(conn, room?.open ? { type: 'info', room: room.id, host: room.host.nick, options: room.options, target: room.host.target } : { type: 'gone', room: id });
-  }
-
-  private forget(room: Room): void {
-    this.rooms.delete(room.id);
-    for (const id of room.members) this.roomOf.delete(id);
+    this.reply(conn, room?.open ? { type: 'info', room: room.id, host: room.host.nick, options: room.options, target: room.host.target, count: room.host.count } : { type: 'gone', room: id });
   }
 
   close(): void { clearInterval(this.beat); for (const r of [...this.rooms.values()]) r.close(); }

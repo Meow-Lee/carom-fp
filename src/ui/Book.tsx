@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { RANKED } from '../../shared/records.ts';
-import type { MatchRow, Outcome, Side, Standing, Tally } from '../../shared/records.ts';
+import type { MatchRow, Outcome, Party, Side, Standing, Tally } from '../../shared/records.ts';
 import { POINT_LABEL } from '../../shared/rules/match.ts';
 import { SETUPS } from '../../shared/setups.ts';
 import type { GameKind } from '../../shared/setups.ts';
@@ -81,6 +81,7 @@ export function Book({ net, start, close }: { net: Net; start: GameKind; close: 
           )}
           <h3>최근 경기</h3>
           <Matches rows={profile.recent} kind={kind} />
+          {profile.party.games > 0 && <Parties party={profile.party} kind={kind} />}
         </>
       ) : waiting}
     </section>
@@ -90,6 +91,27 @@ export function Book({ net, start, close }: { net: Net; start: GameKind; close: 
 function Place({ s }: { s: Standing }) {
   if (s.rank) return <p><b>{s.rank}위</b> · 순위 점수 {s.rating}</p>;
   return <p>순위 점수 {s.rating} · 순위표까지 공식 경기 {Math.min(s.games, RANKED.games)}/{RANKED.games}판, 상대 {Math.min(s.rivals, RANKED.rivals)}/{RANKED.rivals}명</p>;
+}
+
+/** 셋 이상이 한 경기. 위의 전적과 순위에는 들어가지 않는다. */
+function Parties({ party, kind }: { party: Party; kind: GameKind }) {
+  const unit = POINT_LABEL[kind];
+  return (
+    <>
+      <h3>여럿이 한 경기</h3>
+      <p>{party.games}판, 1등 {party.wins}번</p>
+      <div className="wide"><table>
+        <thead><tr><th className="left">날짜</th><th className="left">방식</th><th>내 등수</th><th className="left">함께한 사람</th></tr></thead>
+        <tbody>{party.recent.map(m => (
+          <tr key={m.id}>
+            <td className="left">{when.format(m.at)}</td><td className="left">{m.team ? '2:2 팀전' : `${m.players.length}명 개인전`}</td>
+            <td className={m.rank === 1 ? 'win' : ''}>{m.rank}등</td>
+            <td className="left">{m.players.toSorted((a, b) => a.rank - b.rank).map(p => `${p.nick} ${p.score * unit}/${p.target * unit}`).join(' · ')}</td>
+          </tr>
+        ))}</tbody>
+      </table></div>
+    </>
+  );
 }
 
 function Matches({ rows, kind }: { rows: MatchRow[]; kind: GameKind }) {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { SimEvent } from '../shared/physics/simulate.ts';
 import { canTaunt, judge } from '../shared/rules/judge.ts';
-import { applyShot, average, needsFinish, newMatch } from '../shared/rules/match.ts';
+import { applyShot, average, needsFinish, newMatch, ranks, sideName, withdraw } from '../shared/rules/match.ts';
 import type { Match } from '../shared/rules/match.ts';
 import type { Judgement } from '../shared/rules/types.ts';
 import { openingBalls } from '../shared/setups.ts';
@@ -92,6 +92,58 @@ describe('경기 진행', () => {
     expect(play({ ...m, rules: { finish: false, missPenalty: true } }, nothing).match.players[0].score).toBe(0);
   });
   it('후구 배치에서는 노란 공이 초구 자리에 놓인다', () => expect(openingBalls('three', 1)[1]).toEqual(openingBalls('three', 0)[0]));
+});
+
+describe('여럿이 하는 경기', () => {
+  const hit: Judgement = { scored: true, foul: null, cushions: 3, hits: 2, miscue: false }, miss: Judgement = { ...hit, scored: false, cushions: 1, hits: 1 };
+  const solo = (n: number, target = 2, kind: 'three' | 'four' = 'three', finish = false) => newMatch(kind, { finish, missPenalty: false }, [...'ABCD'].slice(0, n).map(name => ({ name, target })));
+  const teams = (target = 1) => newMatch('three', { finish: true, missPenalty: false }, [...'ABCD'].map(name => ({ name, target })), true);
+  const play = (m: Match, ...shots: Judgement[]) => shots.reduce((x, s) => applyShot(x, s).match, m);
+  /** 놓칠 때마다 누가 어느 공으로 치는지 */
+  const order = (m: Match, n: number) => Array.from({ length: n }, () => { const now = m.players[m.turn].name + m.ball; m = play(m, miss); return now; }).join(' ');
+
+  it('개인전은 차례대로 돌고 공은 차례마다 번갈아 쓴다', () => {
+    expect(order(solo(3), 7)).toBe('A0 B1 C0 A1 B0 C1 A0');
+    expect(order(solo(4), 5)).toBe('A0 B1 C0 D1 A0');
+  });
+  it('득점하면 같은 공으로 이어 친다', () => expect(play(solo(3), miss, hit)).toMatchObject({ turn: 1, ball: 1 }));
+  it('개인전은 후구 없이 먼저 끝낸 사람이 이기고, 나머지는 목표를 채운 비율로 등수를 매긴다', () => {
+    const m = newMatch('three', { finish: false, missPenalty: false }, [{ name: 'A', target: 2 }, { name: 'B', target: 10 }, { name: 'C', target: 4 }, { name: 'D', target: 5 }]);
+    const over = play(m, miss, hit, hit, hit, miss, hit, miss, miss, hit, hit);
+    expect(over).toMatchObject({ winner: 0, last: false });
+    expect(ranks(over)).toEqual([1, 2, 3, 4]); // 30%, 25%, 0%
+    expect(ranks({ ...over, sides: over.sides.with(2, { ...over.sides[2], score: 0 }) })).toEqual([1, 2, 3, 3]);
+  });
+  it('팀전은 두 팀이 번갈아 치고 팀마다 한 공을 쓴다', () => expect(order(teams(), 6)).toBe('A0 B1 C0 D1 A0 B1'));
+  it('팀은 점수를 함께 쌓고 목표는 두 사람의 합이며, 후구가 있다', () => {
+    const m = play(teams(), hit, miss, miss);
+    expect(m).toMatchObject({ turn: 2, sides: [{ score: 1, target: 2 }, { score: 0 }] });
+    const last = play(m, hit);
+    expect(last).toMatchObject({ last: true, winner: null, turn: 3, ball: 1, players: [{ score: 1 }, {}, { score: 1 }, {}] });
+    expect(play(last, miss).winner).toBe(0);
+    expect(play(last, hit, hit).winner).toBe('draw');
+    expect(sideName(last, 0)).toBe('A · C');
+  });
+  it('4구 팀 파울은 팀 점수에서 깎고, 마무리도 팀 점수로 본다', () => {
+    const m = newMatch('four', { finish: true, missPenalty: false }, [...'ABCD'].map(name => ({ name, target: 1 })), true);
+    const c = play(m, hit, miss, miss);
+    expect(play(c, { ...miss, foul: 'opponent' })).toMatchObject({ sides: [{ score: 0 }, {}], players: [{ score: 1 }, {}, { score: 0, fouls: 1 }, {}] });
+    expect(needsFinish(play(c, hit))).toBe(true);
+  });
+  it('빠진 사람은 건너뛰고, 혼자 남으면 이긴다', () => {
+    const m = withdraw(solo(3), 1);
+    expect(m.change).toBe('continue');
+    expect(order(m.match, 4)).toBe('A0 C1 A0 C1');
+    expect(withdraw(m.match, 0)).toMatchObject({ change: 'over', match: { winner: 2 } });
+    expect(ranks(withdraw(m.match, 0).match)).toEqual([2, 2, 1]);
+    expect(withdraw(solo(3), 0)).toMatchObject({ change: 'switch', match: { turn: 1, ball: 1, winner: null } });
+  });
+  it('팀에서 한 명이 빠지면 남은 사람이 그 팀의 차례를 모두 친다', () => {
+    const m = withdraw(teams(5), 0);
+    expect(m).toMatchObject({ change: 'switch', match: { turn: 2, ball: 0 } });
+    expect(order(m.match, 5)).toBe('C0 B1 C0 D1 C0');
+    expect(withdraw(m.match, 2).match.winner).toBe(1);
+  });
 });
 
 describe('자동 화질', () => {

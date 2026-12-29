@@ -1,7 +1,8 @@
 import type { Db } from './db.ts';
 import type { Ending, RoomOptions } from '../shared/protocol.ts';
 import { RANKED, RATING, ratingChange } from '../shared/records.ts';
-import type { MatchRow, Outcome, Profile, Ranking, RankRow, RatingResult, Standing, Tally, Totals, Versus } from '../shared/records.ts';
+import type { MatchRow, Outcome, Party, PartyRow, Profile, Ranking, RankRow, RatingResult, Standing, Tally, Totals, Versus } from '../shared/records.ts';
+import { ranks } from '../shared/rules/match.ts';
 import type { Match } from '../shared/rules/match.ts';
 import type { GameKind } from '../shared/setups.ts';
 
@@ -9,14 +10,14 @@ export interface Finished {
   /** 경기마다 다른 값. 같은 경기를 두 번 저장하지 않게 한다. */
   key: string;
   options: RoomOptions;
-  /** 앉은 순서대로 선공, 후공 */
-  players: [number, number];
+  /** 친 순서대로 */
+  players: number[];
   match: Match;
   ending: Ending;
   startedAt: number;
 }
 
-const RECENT = 20, RIVALS = 50;
+const RECENT = 20, RIVALS = 50, PARTIES = 10;
 const DAY = 86_400_000, KOREA = 9 * 3_600_000;
 /** 한국 시각으로 오늘이 시작된 때 */
 export const dayStart = (now: number) => Math.floor((now + KOREA) / DAY) * DAY - KOREA;
@@ -49,6 +50,7 @@ export class Records {
   save(f: Finished, now = Date.now()): RatingResult | null {
     const { options: o, match } = f, { winner } = match;
     if (winner === null) return null;
+    if (f.players.length > 2) { this.saveParty(f, now); return null; }
     const result = (i: 0 | 1): Outcome => winner === 'draw' ? 'draw' : winner === i ? 'win' : 'loss';
     const change = this.db.transaction(() => {
       const rated = o.ranked && this.today(f.players, o.kind, now) < RANKED.perDay;
@@ -71,8 +73,35 @@ export class Records {
     return change;
   }
 
+  private saveParty(f: Finished, now: number): void {
+    const { options: o, match } = f, places = ranks(match);
+    this.db.transaction(() => {
+      const made = this.db.get<{ id: number }>(`INSERT INTO party_matches (key, kind, finish, miss_penalty, seconds, team, ending, started_at, ended_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (key) DO NOTHING RETURNING id`,
+        f.key, o.kind, +o.rules.finish, +o.rules.missPenalty, o.seconds, +o.team, f.ending, f.startedAt, now);
+      if (made) match.players.forEach((p, i) => this.db.run(`INSERT INTO party_players (match_id, player_id, seat, side, place, target, score, fouls, innings, high_run)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, made.id, f.players[i], i, p.side, places[p.side], p.target, p.score, p.fouls, p.innings, p.highRun));
+    });
+  }
+
+  /** 셋 이상이 한 경기의 수와 1등한 수, 최근 경기 */
+  private party(id: number, kind: GameKind): Party {
+    const { games, wins } = this.db.get<{ games: number; wins: number }>(`SELECT COUNT(*) AS games, COALESCE(SUM(p.place = 1), 0) AS wins
+      FROM party_players p JOIN party_matches m ON m.id = p.match_id WHERE p.player_id = ? AND m.kind = ?`, id, kind)!;
+    const rows = this.db.all<Raw>(`SELECT m.id, m.ended_at AS at, m.team, p.place AS mine, o.side, o.place, o.score, o.target, r.nick
+      FROM (SELECT x.match_id, x.place FROM party_players x JOIN party_matches y ON y.id = x.match_id WHERE x.player_id = ? AND y.kind = ? ORDER BY x.match_id DESC LIMIT ?) p
+        JOIN party_matches m ON m.id = p.match_id JOIN party_players o ON o.match_id = m.id JOIN players r ON r.id = o.player_id
+      ORDER BY m.id DESC, o.seat`, id, kind, PARTIES);
+    const recent: PartyRow[] = [];
+    for (const r of rows) {
+      if (recent.at(-1)?.id !== r.id) recent.push({ id: r.id, at: r.at, team: r.team === 1, rank: r.mine, players: [] });
+      recent.at(-1)!.players.push({ nick: r.nick, side: r.side, rank: r.place, score: r.score, target: r.target });
+    }
+    return { games, wins, recent };
+  }
+
   /** 오늘 두 사람의 경기 중 순위에 반영한 수 */
-  private today([a, b]: [number, number], kind: GameKind, now: number): number {
+  private today([a, b]: number[], kind: GameKind, now: number): number {
     return this.db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM match_players p JOIN matches m ON m.id = p.match_id
       JOIN match_players o ON o.match_id = m.id AND o.player_id = ?
       WHERE p.player_id = ? AND m.kind = ? AND m.ended_at >= ? AND p.change IS NOT NULL`, b, a, kind, dayStart(now))!.n;
@@ -88,7 +117,7 @@ export class Records {
       JOIN match_players o ON o.match_id = m.id AND o.player_id <> p.player_id JOIN players r ON r.id = o.player_id
       WHERE p.player_id = ? AND m.kind = ? GROUP BY o.player_id ORDER BY COUNT(*) DESC, MAX(m.ended_at) DESC LIMIT ?`, id, kind, RIVALS);
     const recent = this.db.all<Raw>(`${ROW} ORDER BY m.id DESC LIMIT ?`, id, kind, RECENT).map(toRow);
-    return { kind, nick, totals, standing: this.standing(id, kind), recent, rivals };
+    return { kind, nick, totals, party: this.party(id, kind), standing: this.standing(id, kind), recent, rivals };
   }
 
   /** 두 사람이 맞붙은 경기. 없는 닉네임이면 null */

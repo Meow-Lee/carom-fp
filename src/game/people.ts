@@ -30,11 +30,15 @@ export interface Posture {
 interface Template { scene: THREE.Object3D; height: number; colors: { name: string; color: number[] }[] }
 /** 플레이어의 모습. 구경꾼과 헷갈리지 않는 것만 쓴다 */
 const PLAYERS: readonly Look[] = ['hoodie', 'suit', 'casual', 'traveler', 'rocker'];
-/** 이름마다 늘 같은 모습을 주되, 두 사람이 겹치면 뒷사람을 바꾼다. */
-export function playerLooks(names: readonly [string, string]): [Look, Look] {
-  const pick = (name: string) => [...name].reduce((n, c) => (n * 31 + c.codePointAt(0)!) % 9973, 7) % PLAYERS.length;
-  const a = pick(names[0]), b = pick(names[1]);
-  return [PLAYERS[a], PLAYERS[a === b ? (b + 1) % PLAYERS.length : b]];
+/** 이름마다 늘 같은 모습을 주되, 겹치면 뒷사람을 바꾼다. */
+export function playerLooks(names: readonly string[]): Look[] {
+  const looks: Look[] = [];
+  for (const name of names) {
+    let i = [...name].reduce((n, c) => (n * 31 + c.codePointAt(0)!) % 9973, 7) % PLAYERS.length;
+    while (looks.includes(PLAYERS[i])) i = (i + 1) % PLAYERS.length;
+    looks.push(PLAYERS[i]);
+  }
+  return looks;
 }
 
 export interface People { create(look: Look, heightCm: number, paint?: Record<string, string>): Person }

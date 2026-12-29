@@ -3,6 +3,8 @@ import { FOUR_BALL_TABLE, THREE_CUSHION_TABLE } from './physics/constants.ts';
 import type { Table } from './physics/constants.ts';
 
 export type GameKind = 'three' | 'four';
+/** 칠 수 있는 공: 0 흰 공, 1 노란 공 */
+export type BallIndex = 0 | 1;
 export type BallColor = 'white' | 'yellow' | 'red';
 
 export interface Setup { name: string; table: Table; colors: BallColor[]; balls: Point[] }

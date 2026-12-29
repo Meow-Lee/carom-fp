@@ -35,7 +35,7 @@ function Entry({ net, done }: { net: Net; done?: () => void }) {
   };
   // 한글을 조합하는 중의 Enter는 글자만 확정하고, form의 제출은 그다음 Enter에 일어난다
   const input = (
-    <input type="text" aria-label="채팅" placeholder={done ? 'Enter로 보내기, 비워 두고 누르면 닫기' : '상대에게 할 말'} maxLength={CHAT.length} autoComplete="off" autoFocus={!!done} value={text}
+    <input type="text" aria-label="채팅" placeholder={done ? 'Enter로 보내기, 비워 두고 누르면 닫기' : '할 말을 쓰세요'} maxLength={CHAT.length} autoComplete="off" autoFocus={!!done} value={text}
       onChange={e => setText(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && e.repeat) e.preventDefault(); }} onBlur={done} />
   );
   return (

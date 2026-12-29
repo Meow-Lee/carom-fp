@@ -9,7 +9,7 @@ import { dayStart, Records } from '../server/records.ts';
 import type { Finished } from '../server/records.ts';
 import { AWAY_LIMIT } from '../server/room.ts';
 import { minCueLift } from '../shared/cue-lift.ts';
-import { parseClient, RANKED_OPTIONS } from '../shared/protocol.ts';
+import { parseClient, RANKED_OPTIONS, VERSION } from '../shared/protocol.ts';
 import type { ServerMsg } from '../shared/protocol.ts';
 import { RANKED, RATING, ratingChange } from '../shared/records.ts';
 import { newMatch } from '../shared/rules/match.ts';
@@ -112,8 +112,8 @@ describe('경기에서 전적까지', () => {
   }
   function start(options: object = OFFICIAL) {
     const a = client(), b = client();
-    a.send({ type: 'register', nick: '민수' });
-    b.send({ type: 'register', nick: '영희' });
+    a.send({ type: 'register', nick: '민수', v: VERSION });
+    b.send({ type: 'register', nick: '영희', v: VERSION });
     a.send({ type: 'create', options, target: 12, height: 170 });
     b.send({ type: 'join', room: a.last('state').state.room, target: 1, height: 170 });
     return { a, b };
@@ -135,7 +135,7 @@ describe('경기에서 전적까지', () => {
     close();
     open();
     const again = client();
-    again.send({ type: 'hello', code });
+    again.send({ type: 'hello', code, v: VERSION });
     again.send({ type: 'profile', kind: 'three' });
     expect(again.last('profile').profile).toMatchObject({ nick: '민수', totals: { wins: 1, losses: 0 }, standing: { rating: 1516, games: 1 }, recent: [{ rival: '영희', ending: 'resign' }] });
     again.send({ type: 'versus', kind: 'three', nick: '영희' });

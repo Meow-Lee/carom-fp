@@ -46,6 +46,34 @@ CREATE TABLE IF NOT EXISTS match_players (
   PRIMARY KEY (match_id, player_id)
 ) STRICT;
 CREATE INDEX IF NOT EXISTS match_players_by_player ON match_players (player_id, match_id);
+-- 셋 이상이 한 경기. 두 사람을 전제로 세는 위의 표와 섞이지 않게 따로 둔다
+CREATE TABLE IF NOT EXISTS party_matches (
+  id INTEGER PRIMARY KEY,
+  key TEXT NOT NULL UNIQUE,
+  kind TEXT NOT NULL,
+  finish INTEGER NOT NULL,
+  miss_penalty INTEGER NOT NULL,
+  seconds INTEGER NOT NULL,
+  team INTEGER NOT NULL,
+  ending TEXT NOT NULL,
+  started_at INTEGER NOT NULL,
+  ended_at INTEGER NOT NULL
+) STRICT;
+-- side는 편, place는 그 편의 등수
+CREATE TABLE IF NOT EXISTS party_players (
+  match_id INTEGER NOT NULL REFERENCES party_matches (id),
+  player_id INTEGER NOT NULL REFERENCES players (id),
+  seat INTEGER NOT NULL,
+  side INTEGER NOT NULL,
+  place INTEGER NOT NULL,
+  target INTEGER NOT NULL,
+  score INTEGER NOT NULL,
+  fouls INTEGER NOT NULL,
+  innings INTEGER NOT NULL,
+  high_run INTEGER NOT NULL,
+  PRIMARY KEY (match_id, player_id)
+) STRICT;
+CREATE INDEX IF NOT EXISTS party_players_by_player ON party_players (player_id, match_id);
 CREATE TABLE IF NOT EXISTS ratings (
   player_id INTEGER NOT NULL REFERENCES players (id),
   kind TEXT NOT NULL,

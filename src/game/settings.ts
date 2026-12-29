@@ -1,3 +1,4 @@
+import { MAX_PLAYERS } from '../../shared/rules/match.ts';
 import type { MatchRules } from '../../shared/rules/match.ts';
 import { SHOT_SECONDS, TARGET_RANGE as TARGET } from '../../shared/protocol.ts';
 import type { GameKind } from '../../shared/setups.ts';
@@ -15,7 +16,10 @@ export interface Settings {
   mode: 'practice' | 'match' | 'online';
   kind: GameKind;
   /** 연습과 온라인은 첫 번째 플레이어로 한다. */
-  players: [PlayerSettings, PlayerSettings];
+  players: PlayerSettings[];
+  /** 한 PC에서 번갈아 치거나 온라인 방을 만들 때의 인원. 네 명이면 두 팀으로 나눌 수 있다 */
+  size: number;
+  team: boolean;
   rules: MatchRules;
   /** 온라인 샷 제한 시간(초). 0은 없음 */
   seconds: number;
@@ -36,7 +40,7 @@ export function loadSettings(): Settings {
   let s: any = {};
   try { s = JSON.parse(localStorage.getItem(KEY) ?? '{}') ?? {}; } catch { /* 저장값이 깨졌으면 기본값을 쓴다 */ }
   const num = (v: unknown, min: number, max: number, or: number) => typeof v === 'number' && v >= min && v <= max ? v : or;
-  const player = (i: 0 | 1): PlayerSettings => {
+  const player = (_: unknown, i: number): PlayerSettings => {
     const p = s.players?.[i] ?? {};
     // 예전에는 키를 하나만 저장했다
     const height = p.height ?? (i === 0 ? s.height : undefined);
@@ -49,7 +53,9 @@ export function loadSettings(): Settings {
   return {
     mode: s.mode === 'match' || s.mode === 'online' ? s.mode : 'practice',
     kind: s.kind === 'four' ? 'four' : 'three',
-    players: [player(0), player(1)],
+    players: Array.from({ length: MAX_PLAYERS }, player),
+    size: s.size === 3 || s.size === 4 ? s.size : 2,
+    team: s.team === true,
     rules: { finish: s.rules?.finish !== false, missPenalty: s.rules?.missPenalty === true },
     seconds: SHOT_SECONDS.includes(s.seconds) ? s.seconds : 40,
     ranked: s.ranked === true,

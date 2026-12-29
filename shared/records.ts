@@ -47,7 +47,18 @@ export interface Standing {
   /** 아직 순위표에 오르지 못했으면 null */
   rank: number | null;
 }
-export interface Profile { kind: GameKind; nick: string; totals: Totals; standing: Standing; recent: MatchRow[]; rivals: (Tally & { nick: string })[] }
+/** 셋 이상이 한 경기. 1:1 전적, 순위와는 따로 센다 */
+export interface PartyRow {
+  id: number;
+  at: number;
+  team: boolean;
+  /** 내 편의 등수 */
+  rank: number;
+  /** 친 순서대로. side는 편의 번호 */
+  players: { nick: string; side: number; rank: number; score: number; target: number }[];
+}
+export interface Party { games: number; wins: number; recent: PartyRow[] }
+export interface Profile { kind: GameKind; nick: string; totals: Totals; party: Party; standing: Standing; recent: MatchRow[]; rivals: (Tally & { nick: string })[] }
 export interface Versus { kind: GameKind; nick: string; tally: Tally; matches: MatchRow[] }
 export interface RankRow extends Totals { rank: number; nick: string; rating: number }
 export interface Ranking { kind: GameKind; rows: RankRow[]; mine: Standing | null }

@@ -6,6 +6,7 @@ import type { Game, View } from '../game/game.ts';
 import { HEIGHT } from '../game/player.ts';
 import { TARGET_RANGE as TARGET } from '../../shared/protocol.ts';
 import type { Net } from '../game/net.ts';
+import { MAX_PLAYERS } from '../../shared/rules/match.ts';
 import type { PlayerSettings, Settings } from '../game/settings.ts';
 import { Choice, NumberField, Slider } from './fields.tsx';
 import { Online } from './Online.tsx';
@@ -86,22 +87,19 @@ function SlowNotice() {
 }
 
 export function ModeChoice({ value, change }: { value: Settings['mode']; change: (p: Partial<Settings>) => void }) {
-  return <Choice label="방식" value={value} options={{ practice: '혼자 연습', match: '2인 교대', online: '온라인' }} onChange={mode => change({ mode })} />;
+  return <Choice label="방식" value={value} options={{ practice: '혼자 연습', match: '번갈아 치기', online: '온라인' }} onChange={mode => change({ mode })} />;
 }
 
 function Setup({ settings, change }: { settings: Settings; change: (p: Partial<Settings>) => void }) {
-  const { mode, kind, players, rules } = settings;
-  const setPlayer = (i: 0 | 1, p: Partial<PlayerSettings>) => {
-    const next: Settings['players'] = [...players];
-    next[i] = { ...next[i], ...p };
-    change({ players: next });
-  };
+  const { mode, kind, players, rules, size, team } = settings;
+  const setPlayer = (i: number, p: Partial<PlayerSettings>) => change({ players: players.with(i, { ...players[i], ...p }) });
   return (
     <>
       <ModeChoice value={mode} change={change} />
       <Choice label="종목" value={kind} options={{ three: SETUPS.three.name, four: SETUPS.four.name }} onChange={kind => change({ kind })} />
-      {(mode === 'match' ? [0, 1] as const : [0] as const).map(i => (
-        <Player key={`${i}-${kind}`} index={i} kind={kind} match={mode === 'match'} player={players[i]} onChange={p => setPlayer(i, p)} />
+      {mode === 'match' && <SizeChoice settings={settings} change={change} />}
+      {Array.from({ length: mode === 'match' ? size : 1 }, (_, i) => (
+        <Player key={`${i}-${kind}`} index={i} size={size} team={team} kind={kind} match={mode === 'match'} player={players[i]} onChange={p => setPlayer(i, p)} />
       ))}
       <small>키에 맞춰 눈높이가 바뀝니다. 공의 움직임은 같습니다.</small>
       {mode === 'match' && kind === 'four' && <FourRules rules={rules} change={change} />}
@@ -119,13 +117,24 @@ export function FourRules({ rules, change }: { rules: Settings['rules']; change:
   );
 }
 
-function Player({ index, kind, match, player, onChange }: { index: 0 | 1; kind: GameKind; match: boolean; player: PlayerSettings; onChange: (p: Partial<PlayerSettings>) => void }) {
+/** 인원과, 네 명일 때 팀으로 나눌지 */
+export function SizeChoice({ settings: { size, team }, change }: { settings: Settings; change: (p: Partial<Settings>) => void }) {
+  return (
+    <>
+      <Choice label="인원" value={String(size)} options={Object.fromEntries(Array.from({ length: MAX_PLAYERS - 1 }, (_, i) => [String(i + 2), `${i + 2}명`]))} onChange={v => change({ size: Number(v) })} />
+      {size === 4 && <Choice label="편" value={team ? 'team' : 'solo'} options={{ solo: '개인전', team: '2:2 팀전' }} onChange={v => change({ team: v === 'team' })} />}
+      {size > 2 && <small>{size === 4 && team ? '두 팀이 번갈아 치고, 두 사람의 목표를 더한 점수를 함께 채웁니다.' : '먼저 목표를 채운 사람이 이기고 바로 끝납니다. 흰 공과 노란 공은 차례마다 번갈아 씁니다.'}</small>}
+    </>
+  );
+}
+
+function Player({ index, size, team, kind, match, player, onChange }: { index: number; size: number; team: boolean; kind: GameKind; match: boolean; player: PlayerSettings; onChange: (p: Partial<PlayerSettings>) => void }) {
   const unit = POINT_LABEL[kind];
   return (
     <div className="player">
       {match && (
         <>
-          <label htmlFor={`name-${index}`}><i className={index === 0 ? 'white' : 'yellow'} />{index === 0 ? '선공' : '후공'}</label>
+          <label htmlFor={`name-${index}`}>{size === 2 ? <><i className={index === 0 ? 'white' : 'yellow'} />{index === 0 ? '선공' : '후공'}</> : size === 4 && team ? <><i className={index % 2 ? 'yellow' : 'white'} />{index % 2 + 1}팀</> : `${index + 1}번`}</label>
           <input id={`name-${index}`} type="text" maxLength={12} value={player.name} onChange={e => onChange({ name: e.target.value })} onBlur={() => { if (!player.name.trim()) onChange({ name: `플레이어 ${index + 1}` }); }} />
         </>
       )}

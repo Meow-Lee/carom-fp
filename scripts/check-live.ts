@@ -6,7 +6,7 @@ import { minCueLift } from '../shared/cue-lift.ts';
 import type { Point } from '../shared/physics/ball.ts';
 import type { Shot } from '../shared/physics/cue.ts';
 import { simulate } from '../shared/physics/simulate.ts';
-import { RANKED_OPTIONS } from '../shared/protocol.ts';
+import { RANKED_OPTIONS, VERSION } from '../shared/protocol.ts';
 import type { ClientMsg, ServerMsg } from '../shared/protocol.ts';
 import { openingBalls, SETUPS } from '../shared/setups.ts';
 import { until } from './browser.ts';
@@ -40,9 +40,9 @@ if (import.meta.main) {
   const codes: string[] = existsSync(CODES) ? JSON.parse(readFileSync(CODES, 'utf8')) : [];
   const seats = [await enter(), await enter()];
   for (const [i, c] of seats.entries()) {
-    if (codes[i]) await c.ask({ type: 'hello', code: codes[i] }, 'welcome');
+    if (codes[i]) await c.ask({ type: 'hello', code: codes[i], v: VERSION }, 'welcome');
     else {
-      codes[i] = (await c.ask({ type: 'register', nick: BOTS[i]! }, 'welcome')).code!;
+      codes[i] = (await c.ask({ type: 'register', nick: BOTS[i]!, v: VERSION }, 'welcome')).code!;
       mkdirSync('data', { recursive: true });
       writeFileSync(CODES, JSON.stringify(codes));
     }
@@ -54,7 +54,7 @@ if (import.meta.main) {
   const trips: number[] = [], waits: number[] = [];
   for (let i = 0; i < 10; i++) { const t = performance.now(); await seats[0]!.ask({ type: 'ranking', kind: 'three' }, 'ranking'); trips.push(performance.now() - t); }
 
-  const { state } = await seats[0]!.ask({ type: 'create', options: { kind: 'three', seconds: 40, rules: RANKED_OPTIONS.rules, ranked: false }, target: 100, height: 170 }, 'state');
+  const { state } = await seats[0]!.ask({ type: 'create', options: { kind: 'three', seconds: 40, ...RANKED_OPTIONS, ranked: false }, target: 100, height: 170 }, 'state');
   await seats[1]!.ask({ type: 'join', room: state.room, target: 100, height: 170 }, 'state');
   let balls: Point[] = openingBalls('three', 0), turn: 0 | 1 = 0, count = 0, blown = 0, wrong = 0, longest = 0;
   const { table } = SETUPS.three, end = Date.now() + seconds * 1000;
@@ -67,7 +67,7 @@ if (import.meta.main) {
     if (JSON.stringify(simulate(table, balls, turn, result.shot, false, result.gust).final) !== JSON.stringify(result.balls)) wrong++;
     count++; if (result.gust) blown++;
     longest = Math.max(longest, result.rest);
-    balls = result.balls; turn = result.match.turn;
+    balls = result.balls; turn = result.match.ball;
     await wait(Math.max(0, result.rest - 900));
   }
   expect(count > 1 && wrong === 0, `샷 ${count}번(난입 ${blown}번, 가장 길게 구른 시간 ${(longest / 1000).toFixed(1)}초) 중 Node와 결과가 다른 것 ${wrong}번`);

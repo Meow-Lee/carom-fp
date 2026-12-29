@@ -4,7 +4,7 @@ import { useSyncExternalStore } from 'react';
 import type { Game, View } from '../game/game.ts';
 import type { Net, NetView } from '../game/net.ts';
 import { Feed } from './Chat.tsx';
-import { Standing } from './Online.tsx';
+import { answers, away, gone, Standing } from './Online.tsx';
 import { Result, Scoreboard } from './Scoreboard.tsx';
 import { SpinPad } from './SpinPad.tsx';
 
@@ -18,20 +18,21 @@ function hintFor(v: View, n: NetView): string {
   if (v.act === 'beer') return '마시는 중';
   if (v.fridge && v.match?.winner == null) return v.thirst ? `${v.thirst}번 더 친 뒤에 다시 마실 수 있습니다` : '1 맥주 마시기 (눈앞이 흐려지지만 삑사리가 줄어듭니다)';
   if (v.you !== null && v.match && n.room) {
-    const rival = n.room.seats[1 - v.you]?.nick ?? '상대';
     if (v.match.winner !== null) {
-      if (n.closed) return `${rival} 님이 나갔습니다  ·  Esc 메뉴`;
-      if (n.room.rematch[v.you]) return `${rival} 님의 답을 기다리는 중  ·  Esc 메뉴`;
-      return `${n.room.rematch[1 - v.you] ? `${rival} 님이 다시 하자고 합니다  ·  ` : ''}R 다시 대결  ·  Esc 메뉴`;
+      if (n.closed) return `${gone(n.room)}  ·  Esc 메뉴`;
+      const { asked, silent } = answers(n.room);
+      if (n.room.rematch[v.you]) return `${silent} 님의 답을 기다리는 중  ·  Esc 메뉴`;
+      return `${asked ? `${asked} 님이 다시 하자고 합니다  ·  ` : ''}R 다시 대결  ·  Esc 메뉴`;
     }
     if (v.waiting) return '서버의 판정을 기다리는 중';
-    if (!v.moving && v.match.turn !== v.you) return `${rival} 님이 칠 차례입니다  ·  Q 초크칠`;
+    if (v.match.players[v.you].gone) return `구경하는 중입니다. ${v.match.players[v.match.turn].name} 님 차례  ·  Esc 메뉴`;
+    if (!v.moving && v.match.turn !== v.you) return `${v.match.players[v.match.turn].name} 님이 칠 차례입니다  ·  Q 초크칠`;
   }
   if (v.match && v.match.winner !== null) return 'R 다시 대결  ·  Esc 메뉴';
   if (v.miscue && v.moving) return '삑사리!  ·  Q 초크칠';
   if (v.moving) return '공이 멈추면 다음 샷을 칠 수 있습니다  ·  Q 초크칠';
   if (v.mode === 'walk') {
-    const ball = v.match?.turn === 1 ? '노란 공' : '흰 공';
+    const ball = v.match?.ball === 1 ? '노란 공' : '흰 공';
     return `${v.near ? 'E 엎드리기' : `${ball} 가까이 걸어가세요`}  ·  Q 초크칠`;
   }
   if (v.stroke === 'practice') return '연습 스트로크';
@@ -41,7 +42,7 @@ function hintFor(v: View, n: NetView): string {
 
 export function Hud({ view, net, game }: { view: View; net: Net; game: Game }) {
   const n = useSyncExternalStore(net.subscribe, net.getView);
-  const rival = view.you !== null ? n.room?.seats[1 - view.you] : null;
+  const missing = view.you !== null && n.room ? away(n.room) : '';
   const { match, call } = view, over = match !== null && match.winner !== null;
   const speed = view.stroke ? view.strokeSpeed : view.lastSpeed;
   return (
@@ -49,8 +50,8 @@ export function Hud({ view, net, game }: { view: View; net: Net; game: Game }) {
       {view.mode === 'walk' && !over && <i className="dot" />}
       {match && !over && <Scoreboard match={match} />}
       {over && view.act !== 'haka' && <Result match={match} ending={view.you !== null ? n.room?.ending : null}>{view.you !== null && n.room && <Standing room={n.room} />}</Result>}
-      {!over && view.you !== null && (n.status !== 'open' || (rival && !rival.connected)) && (
-        <p className="alert" role="alert">{n.status !== 'open' ? '서버와 연결이 끊겼습니다. 다시 연결하는 중입니다.' : `${rival!.nick} 님의 연결이 끊겨 기다리는 중입니다.`}</p>
+      {!over && view.you !== null && (n.status !== 'open' || missing) && (
+        <p className="alert" role="alert">{n.status !== 'open' ? '서버와 연결이 끊겼습니다. 다시 연결하는 중입니다.' : `${missing} 님의 연결이 끊겨 기다리는 중입니다.`}</p>
       )}
       {view.clock !== null && <p className={`clock ${view.clock <= 10 ? 'hurry' : ''}`}>{view.clock}{view.paused && <small>멈춤</small>}</p>}
       {view.notice && <p className="event" role="status">{view.notice}</p>}

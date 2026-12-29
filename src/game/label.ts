@@ -21,7 +21,7 @@ export class Label {
 
   constructor() {
     this.texture.colorSpace = THREE.SRGBColorSpace;
-    this.sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.texture, transparent: true, depthWrite: false, toneMapped: false }));
+    this.sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.texture, transparent: true, depthTest: false, depthWrite: false, toneMapped: false }));
     this.sprite.center.set(0.5, 0);
     this.sprite.renderOrder = 3;
     this.sprite.visible = false;

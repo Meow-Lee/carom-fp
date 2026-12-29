@@ -12,11 +12,11 @@ import { simulate } from '../../shared/physics/simulate.ts';
 import { TAUNT } from '../../shared/protocol.ts';
 import type { Act, AvatarPose, RoomState, ShotResult } from '../../shared/protocol.ts';
 import { canTaunt, judge } from '../../shared/rules/judge.ts';
-import { applyShot, needsFinish, newMatch } from '../../shared/rules/match.ts';
+import { applyShot, MAX_PLAYERS, needsFinish, newMatch } from '../../shared/rules/match.ts';
 import type { Match } from '../../shared/rules/match.ts';
 import type { Judgement } from '../../shared/rules/types.ts';
 import { openingBalls, SETUPS } from '../../shared/setups.ts';
-import type { GameKind, Setup } from '../../shared/setups.ts';
+import type { BallIndex, GameKind, Setup } from '../../shared/setups.ts';
 import { Sound } from './audio.ts';
 import { callShot } from './call.ts';
 import type { Call } from './call.ts';
@@ -44,10 +44,15 @@ const TIP_LIMIT = CUE.maxOffset - 0.02;
 const BLUR = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0.3 : 1;
 /** 상대에게 내 자세를 보내는 간격(ms) */
 const POSE_EVERY = 66;
+/** 온라인에서 자리마다 처음 서는 곳: 테이블의 네 모서리 바깥 */
+const SPAWNS = [{ x: -2.1, y: -1.5, yaw: 0.62 }, { x: 2.1, y: 1.5, yaw: 0.62 + Math.PI }, { x: -2.1, y: 1.5, yaw: -0.62 }, { x: 2.1, y: -1.5, yaw: Math.PI - 0.62 }];
 
 interface Online {
   net: Net;
-  you: 0 | 1;
+  you: number;
+  /** 방과 앉은 순서. 바뀌면 처음부터 다시 차린다 */
+  key: string;
+  names: string[];
   /** 제한 시간이 끝나는 때(performance.now 기준) */
   clockEnd: number | null;
   paused: boolean;
@@ -87,7 +92,7 @@ export interface View {
   fridge: boolean;
   match: Match | null;
   /** 온라인이면 내 번호 */
-  you: 0 | 1 | null;
+  you: number | null;
   /** 남은 제한 시간(초) */
   clock: number | null;
   paused: boolean;
@@ -139,6 +144,8 @@ function stagePose(at: Point, yaw: number, blocks: readonly Block[]): Pose {
   return { ...best, z, yaw: Math.atan2(at.y - best.y, at.x - best.x), pitch: -Math.atan2(z - 0.85, Math.hypot(at.x - best.x, at.y - best.y)), fov: 50 };
 }
 
+const freshBodies = () => Array.from({ length: MAX_PLAYERS }, rested);
+
 export class Game {
   private settings = loadSettings();
   /** 지금 놓인 테이블. 온라인에서는 방의 종목이라 설정과 다를 수 있다. */
@@ -147,21 +154,23 @@ export class Game {
   private net: Net | null = null;
   private online: Online | null = null;
   private balls: Point[] = this.setup.balls;
-  /** 지금 치는 공: 0 흰 공, 1 노란 공 */
-  private cue: 0 | 1 = 0;
+  /** 지금 치는 공 */
+  private cue: BallIndex = 0;
   private match: Match | null = null;
   private pending: Judgement | null = null;
   private call: Call | null = null;
-  private before: { balls: Point[]; bodies: [Condition, Condition] } | null = null;
+  private before: { balls: Point[]; bodies: Condition[] } | null = null;
   private playback: Playback | null = null;
   /** 이번 샷을 치기 전의 공 */
   private from: Point[] = this.balls;
   /** 마지막 난입 뒤에 친 샷의 수(온라인에서는 서버가 센다) */
   private quiet = 0;
-  /** 세러머니를 할 수 있는 사람과 끝나는 때 */
-  private mock: { by: 0 | 1; until: number } | null = null;
-  /** 상대가 추는 세러머니를 본 시간(초) */
-  private rivalHaka: number | null = null;
+  /** 방금 실수한 사람과, 다른 사람이 세러머니를 할 수 있는 때 */
+  private mock: { shooter: number; until: number } | null = null;
+  /** 다른 사람이 추는 세러머니와 그것을 본 시간(초) */
+  private rivalHaka: { by: number; time: number } | null = null;
+  /** 누가 빠졌는지처럼 잠시 알리는 말 */
+  private news: { text: string; until: number } | null = null;
   /** 세러머니를 할 때 3인칭으로 빠진 정도 0~1과, 그때의 카메라 */
   private outside = 0;
   private stage: Pose | null = null;
@@ -174,7 +183,7 @@ export class Game {
   private preview = this.height;
   /** 서서 하는 동작과, 시작한 뒤 지난 시간(초) */
   private act: { kind: Act; time: number } | null = null;
-  private bodies: [Condition, Condition] = [rested(), rested()];
+  private bodies: Condition[] = freshBodies();
   /** 다음에 칠 샷의 난수. 온라인에서는 서버가 준다. */
   private luck = Math.random();
 
@@ -275,11 +284,11 @@ export class Game {
     this.scene.setTable(this.setup);
   }
 
-  /** 새 2인 경기를 처음 배치에서 시작한다. */
+  /** 한 PC에서 번갈아 치는 새 경기를 처음 배치에서 시작한다. */
   newMatch(): void {
-    const { kind, rules, players } = this.settings;
+    const { kind, rules, players, size, team } = this.settings;
     this.quit();
-    this.match = newMatch(kind, rules, players.map(p => ({ name: p.name, target: p.target[kind] })));
+    this.match = newMatch(kind, rules, players.slice(0, size).map(p => ({ name: p.name, target: p.target[kind] })), team && size === 4);
     this.publish();
   }
 
@@ -287,7 +296,7 @@ export class Game {
   quit(): void {
     this.match = null;
     this.online = null;
-    this.scene.setRival(null);
+    this.scene.setRivals([]);
     this.cue = 0;
     this.setKind(this.settings.kind);
     this.reset();
@@ -313,9 +322,9 @@ export class Game {
     this.playback = null;
     this.before = null;
     this.pending = this.call = this.act = this.lastSpeed = null;
-    this.bodies = [rested(), rested()];
+    this.bodies = freshBodies();
     this.quiet = 0;
-    this.mock = this.rivalHaka = null;
+    this.mock = this.rivalHaka = this.news = null;
     this.scene.crowd.clear();
     this.balls = openingBalls(this.kind, 0);
     this.standUp();
@@ -344,16 +353,29 @@ export class Game {
     net.handlers = {
       state: s => this.roomState(s),
       shot: r => this.roomShot(r),
-      taunt: by => { if (this.online && by !== this.online.you) { this.rivalHaka = 0; this.scene.crowd.react('cheer', HAKA_TIME); } },
+      taunt: by => {
+        if (!this.online || by === this.online.you) return;
+        // 한 사람만 할 수 있으므로 거의 동시에 눌렀으면 늦은 쪽이 그만둔다
+        if (this.act?.kind === 'haka') this.act = null;
+        this.mock = null;
+        this.rivalHaka = { by, time: 0 };
+        this.scene.crowd.react('cheer', HAKA_TIME);
+      },
       condition: c => { this.bodies = c; },
       luck: luck => { this.luck = luck; },
-      presence: (_, clock, paused) => { if (this.online && !this.online.outcome) this.setClock(clock, paused); },
+      presence: (connected, clock, paused) => {
+        const o = this.online;
+        if (!o) return;
+        if (!o.outcome) this.setClock(clock, paused);
+        // 여럿이면 끊긴 사람을 두고 이어서 하므로 우두커니 서 있지 않게 숨긴다
+        if (connected.length > 2) connected.forEach((on, i) => { if (!on) this.scene.setRival(i, null); });
+      },
       chat: line => {
         if (line.nick === net.getView().nick) return;
-        this.scene.rivalSays(line.text);
+        if (this.online) this.scene.rivalSays(this.online.names.indexOf(line.nick), line.text);
         this.sound.pop();
       },
-      pose: p => { if (this.online) this.scene.setRival(p); },
+      pose: (by, p) => { if (this.online) this.scene.setRival(by, p, this.cue); },
     };
   }
 
@@ -368,24 +390,34 @@ export class Game {
   private roomState(s: RoomState | null): void {
     // 하던 경기가 없어졌으면 메뉴로 나와야 까닭을 볼 수 있다
     if (!s) { if (this.online) { this.quit(); document.exitPointerLock(); } return; }
-    const rival = s.seats[1 - s.you];
-    if (!s.match || !rival || !this.net) return; // 아직 상대를 기다리는 중
-    if (this.online?.you !== s.you) {
+    if (!s.match || !this.net) return; // 아직 상대를 기다리는 중
+    const names = s.seats.map(p => p.nick), key = [s.room, s.you, ...names].join();
+    if (this.online?.key !== key) {
       this.quit();
       this.setKind(s.options.kind);
-      if (s.you === 1) { this.at = { x: 2.1, y: 1.5 }; this.yaw = 0.62 + Math.PI; }
-      this.online = { net: this.net, you: s.you, clockEnd: null, paused: false, left: 0, outcome: null, waiting: false, sent: 0, lastPose: '' };
-      this.scene.setRival(null, rival.height);
-      this.scene.nameRival(rival.nick);
-      const looks = playerLooks([s.seats[0].nick, s.seats[1]!.nick]);
-      this.scene.setLooks(looks[s.you], looks[1 - s.you]);
+      const { yaw, ...at } = SPAWNS[s.you], looks = playerLooks(names);
+      this.at = at;
+      this.yaw = yaw;
+      this.online = { net: this.net, you: s.you, key, names, clockEnd: null, paused: false, left: 0, outcome: null, waiting: false, sent: 0, lastPose: '' };
+      this.scene.setLook(looks[s.you]);
+      this.scene.setRivals(s.seats.flatMap((p, seat) => seat === s.you ? [] : [{ seat, name: p.nick, height: p.height, look: looks[seat] }]));
+    }
+    s.seats.forEach((p, i) => { if (p.left) this.scene.setRival(i, null); });
+    const out = this.match && s.match.players.findIndex((p, i) => p.gone && !this.match!.players[i]?.gone);
+    if (out !== null && out >= 0 && s.phase !== 'over') this.news = { text: `${names[out]} 님이 경기에서 빠졌습니다`, until: performance.now() + 4000 };
+    // 다른 사람이 빠졌다는 소식뿐이면 겨냥하던 자세를 그대로 둔다
+    if (!s.note && s.phase === 'aim' && this.match && this.match.winner === null && this.match.turn === s.match.turn && !this.playback && !this.online.outcome && !this.online.waiting && String(s.balls.flatMap(b => [b.x, b.y])) === String(this.balls.flatMap(b => [b.x, b.y]))) {
+      this.match = s.match;
+      this.bodies = s.conditions;
+      this.setClock(s.clock, s.paused);
+      return this.publish();
     }
     this.online.outcome = this.playback = this.pending = null;
     if (s.phase !== 'over') { this.mock = this.rivalHaka = null; if (this.act?.kind === 'haka') this.act = null; }
     this.online.waiting = false;
     this.standUp();
     this.match = s.match;
-    this.cue = s.match.turn;
+    this.cue = s.match.ball;
     this.balls = s.balls;
     this.bodies = s.conditions;
     this.luck = s.luck;
@@ -401,11 +433,11 @@ export class Game {
     if (!o) return;
     // 화면이 뒤처져 앞 샷을 아직 재생 중이면 먼저 끝낸다
     if (o.outcome) { this.playback = null; this.settle(); }
-    if (r.by !== o.you) { this.launch(r.shot, r.gust); this.scene.rivalStrikes(); }
+    if (r.by !== o.you) { this.launch(r.shot, r.gust); this.scene.rivalStrikes(r.by); }
     else if (this.playback && (r.gust || !!r.shot.slip !== this.miscue)) {
       // 이미 재생하고 있는 내 샷에 바람을 끼워 넣는다. 불기 전까지의 궤적은 같다.
       // 치는 순간 술이 깨거나 해서 삑사리 여부가 서버와 달랐을 때도 서버의 결과로 바꾼다
-      const blown = simulate(this.setup.table, this.from, r.by, r.shot, true, r.gust);
+      const blown = simulate(this.setup.table, this.from, this.cue, r.shot, true, r.gust);
       this.playback.swap(blown);
       this.balls = blown.final;
       this.miscue = !!r.shot.slip;
@@ -419,7 +451,8 @@ export class Game {
 
   private sendPose(now: number, pose: Pose, gap: number): void {
     const o = this.online;
-    if (!o || now - o.sent < POSE_EVERY) return;
+    // 여럿이면 치지 않는 사람은 절반만 보내 서버의 무료 한도를 아낀다
+    if (!o || now - o.sent < POSE_EVERY * (o.names.length > 2 && this.match?.turn !== o.you ? 2 : 1)) return;
     const r = (v: number) => Math.round(v * 1000) / 1000;
     const feet = this.mode === 'stance' && this.stand ? riseFrom(this.stand, this.setup.table, WALKWAY) : this.at;
     const p: AvatarPose = {
@@ -509,7 +542,7 @@ export class Game {
   // ---- 샷 ----
 
   private get near(): boolean {
-    if (this.online && (this.online.you !== this.cue || this.online.waiting)) return false;
+    if (this.online && (this.online.you !== this.match?.turn || this.online.waiting)) return false;
     const ball = this.balls[this.cue];
     return !this.playback && (this.match?.winner ?? null) === null && Math.hypot(ball.x - this.at.x, ball.y - this.at.y) <= REACH;
   }
@@ -550,7 +583,7 @@ export class Game {
     const slip = slips(this.bodies[this.me], side, top, this.luck);
     this.launch({ ...shot, slip });
     // 온라인에서는 서버가 세고 다음 난수를 보낸다
-    if (!this.online) { this.bodies = this.bodies.with(this.me, afterShot(this.bodies[this.me])) as [Condition, Condition]; this.luck = Math.random(); }
+    if (!this.online) { this.bodies = this.bodies.with(this.me, afterShot(this.bodies[this.me])); this.luck = Math.random(); }
     this.follow = 0.45;
   }
 
@@ -589,7 +622,7 @@ export class Game {
       this.respond(r.judgement, r.by);
       this.match = r.match;
       this.balls = r.balls;
-      this.cue = r.match.turn;
+      this.cue = r.match.ball;
       o.outcome = null;
       return;
     }
@@ -597,11 +630,11 @@ export class Game {
     this.pending = null;
     if (!j) return;
     const before = this.match;
-    this.respond(j, this.cue);
+    this.respond(j, this.me);
     if (before) {
       const { match, change } = applyShot(before, j);
       this.match = match;
-      this.cue = match.turn;
+      this.cue = match.ball;
       if (change === 'last') this.balls = openingBalls(match.kind, 1);
     }
     this.call = callShot(this.kind, j, before, this.match);
@@ -609,13 +642,13 @@ export class Game {
 
   // ---- 서서 하는 동작 ----
 
-  /** 지금 이 화면을 보는 사람의 번호. 2인 교대에서는 치는 사람이다. */
-  private get me(): 0 | 1 { return this.online?.you ?? this.cue; }
+  /** 지금 이 화면을 보는 사람의 번호. 한 PC에서 번갈아 칠 때는 치는 사람이다. */
+  private get me(): number { return this.online?.you ?? this.match?.turn ?? 0; }
 
   /** 샷 결과에 구경꾼이 반응하고, 실수였으면 상대가 세러머니를 할 수 있게 한다. */
-  private respond(j: Judgement, by: 0 | 1): void {
+  private respond(j: Judgement, shooter: number): void {
     const { crowd } = this.scene, foul = canTaunt(j);
-    if (this.match && foul) this.mock = { by: by === 0 ? 1 : 0, until: performance.now() + TAUNT.window * 1000 };
+    if (this.match && foul) this.mock = { shooter, until: performance.now() + TAUNT.window * 1000 };
     if (!j.scored && !foul) return;
     crowd.react(j.scored ? 'clap' : 'laugh');
     if (j.scored) this.sound.applause(); else this.sound.laugh();
@@ -623,17 +656,21 @@ export class Game {
 
   private get mockable(): boolean {
     const { mock } = this;
-    return mock !== null && performance.now() < mock.until && (!this.online || mock.by === this.online.you) && !this.playback && this.mode === 'walk' && !this.act;
+    return mock !== null && performance.now() < mock.until && (!this.online || mock.shooter !== this.online.you) && !this.playback && this.mode === 'walk' && !this.act;
   }
 
   private startTaunt(): void {
     if (!this.mockable || this.crouch > 0) return;
     if (this.online && !this.online.net.send({ type: 'taunt' })) return;
-    const { by } = this.mock!;
+    const { shooter } = this.mock!;
     this.mock = this.call = null;
-    if (!this.online && this.match) this.scene.setLooks(playerLooks([this.match.players[0].name, this.match.players[1].name])[by], null);
+    if (!this.online && this.match) {
+      // 한 화면에서는 다음 사람이 춘다
+      const { players, turn } = this.match;
+      this.scene.setLook(playerLooks(players.map(p => p.name))[turn === shooter ? (shooter + 1) % players.length : turn]);
+    }
     // 상대(없으면 테이블)를 바라보고 춘다
-    const face = this.online ? this.scene.rivalAt ?? { x: 0, y: 0 } : { x: 0, y: 0 };
+    const face = this.online ? this.scene.rivalAt(shooter) ?? { x: 0, y: 0 } : { x: 0, y: 0 };
     this.yaw = Math.atan2(face.y - this.at.y, face.x - this.at.x);
     this.pitch = -0.1;
     const { length, width } = this.setup.table, edge = 2 * TABLE_EDGE + 0.1;
@@ -649,11 +686,10 @@ export class Game {
     const { act } = this, dancing = act?.kind === 'haka';
     this.outside = Math.max(0, Math.min(1, this.outside + (dancing ? dt : -dt) / 0.4));
     if (this.rivalHaka !== null) {
-      const before = this.rivalHaka;
-      this.rivalHaka += dt;
-      this.beat(before, this.rivalHaka);
+      const { by, time: before } = this.rivalHaka, time = this.rivalHaka.time += dt;
+      this.beat(before, time);
       // 상대가 도중에 그만두면 같이 멈춘다
-      if (this.rivalHaka > HAKA_TIME || (this.rivalHaka > 0.7 && this.scene.rivalAct !== 'haka')) this.rivalHaka = null;
+      if (time > HAKA_TIME || (time > 0.7 && this.scene.rivalAct(by) !== 'haka')) this.rivalHaka = null;
     }
     const height = this.online ? this.settings.players[0].height : this.height;
     const body: AvatarPose = { x: eye.x, y: eye.y, z: eye.z, yaw: eye.yaw, pitch: eye.pitch, fx: this.at.x, fy: this.at.y, cue: null, act: dancing ? 'haka' : null };
@@ -674,7 +710,7 @@ export class Game {
 
   /** 다 마셨거나 초크칠을 끝냈다. 온라인에서는 서버에 알리고 답을 받아 바꾼다. */
   private treat(type: 'drink' | 'chalk'): void {
-    if (!this.online) this.bodies = this.bodies.with(this.me, (type === 'drink' ? afterBeer : afterChalk)(this.bodies[this.me])) as [Condition, Condition];
+    if (!this.online) this.bodies = this.bodies.with(this.me, (type === 'drink' ? afterBeer : afterChalk)(this.bodies[this.me]));
     else if (!this.online.net.send({ type })) this.call = { text: `연결이 끊겨 ${type === 'drink' ? '마신' : '초크칠한'} 것이 반영되지 않았습니다`, tone: 'bad' };
   }
 
@@ -715,8 +751,8 @@ export class Game {
     this.crouch = Math.max(0, Math.min(1, this.crouch + (this.mode === 'stance' ? dt : -dt) / 0.45));
 
     this.playAct(dt);
-    this.bodies = [sober(this.bodies[0], dt), sober(this.bodies[1], dt)];
-    const tall = this.online ? this.settings.players[0].height : this.playing ? this.settings.players[this.cue].height : this.preview;
+    this.bodies = this.bodies.map(b => sober(b, dt));
+    const tall = this.online ? this.settings.players[0].height : this.playing ? this.settings.players[this.me].height : this.preview;
     this.height += (tall - this.height) * Math.min(1, dt * 6);
     if (Math.abs(tall - this.height) < 0.05) this.height = tall;
 
@@ -727,7 +763,7 @@ export class Game {
     const tip = this.follow > 0 ? -0.12 * Math.min(1, (0.45 - this.follow) / 0.08) : this.stroke.gap;
     this.scene.setAiming(this.mode === 'stance' ? Math.hypot(pose.x - this.stancePoint.x, pose.y - this.stancePoint.y) : null);
     if (this.online) {
-      this.scene.updateRival(dt, this.playback ? this.from : this.balls, 1 - this.online.you);
+      this.scene.updateRivals(dt, this.playback ? this.from : this.balls);
       this.sendPose(now, pose, tip);
     }
     if (this.mode === 'stance') {
@@ -833,7 +869,8 @@ export class Game {
 
   private notice(): string | null {
     if (this.scene.crowd.blowing) return '난입! 구경꾼이 공을 불었습니다';
-    if (this.rivalHaka !== null && this.online && this.match) return `${this.match.players[1 - this.online.you].name} 님이 도발합니다`;
+    if (this.rivalHaka && this.online) return `${this.online.names[this.rivalHaka.by]} 님이 도발합니다`;
+    if (this.news && performance.now() < this.news.until) return this.news.text;
     return null;
   }
 

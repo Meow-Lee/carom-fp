@@ -21,7 +21,8 @@
     "check:online": "node --disable-warning=ExperimentalWarning scripts/check-online.ts",
     "check:extras": "node --disable-warning=ExperimentalWarning scripts/check-extras.ts",
     "check:records": "node --disable-warning=ExperimentalWarning scripts/check-records.ts",
-    "check:party": "node --disable-warning=ExperimentalWarning scripts/check-party.ts"
+    "check:party": "node --disable-warning=ExperimentalWarning scripts/check-party.ts",
+    "check:four": "node --disable-warning=ExperimentalWarning scripts/check-four.ts"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261223.1",

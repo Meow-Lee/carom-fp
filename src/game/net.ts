@@ -1,6 +1,6 @@
 import { CHAT, cleanChat, maySpeak } from '../../shared/chat.ts';
 import type { ChatLine } from '../../shared/chat.ts';
-import { CLOSE_REPLACED } from '../../shared/protocol.ts';
+import { CLOSE_REPLACED, VERSION } from '../../shared/protocol.ts';
 import type { Condition } from '../../shared/condition.ts';
 import type { Profile, Ranking, Versus } from '../../shared/records.ts';
 import type { AvatarPose, ClientMsg, RoomOptions, RoomState, ServerMsg, ShotResult } from '../../shared/protocol.ts';
@@ -9,7 +9,7 @@ const CODE_KEY = 'carom.code';
 /** 화면과 서버를 다른 곳에 올릴 때만 빌드하면서 정한다. 예: https://carom-fp.이름.workers.dev */
 const SERVER = new URL('/ws', import.meta.env.VITE_SERVER || location.origin).href.replace(/^http/, 'ws');
 
-export interface Invite { room: string; host: string; options: RoomOptions; target: number }
+export interface Invite { room: string; host: string; options: RoomOptions; target: number; count: number }
 
 /** at: 받은 때(performance.now 기준). 접속하기 전의 말이면 null */
 export interface Said extends ChatLine { id: number; at: number | null }
@@ -41,11 +41,11 @@ export interface NetHandlers {
   /** 방의 전체 상태. 방이 없어지면 null */
   state(s: RoomState | null): void;
   shot(r: ShotResult): void;
-  presence(connected: [boolean, boolean], clock: number | null, paused: boolean): void;
-  condition(c: [Condition, Condition]): void;
+  presence(connected: boolean[], clock: number | null, paused: boolean): void;
+  condition(c: Condition[]): void;
   luck(luck: number): void;
-  taunt(by: 0 | 1): void;
-  pose(p: AvatarPose): void;
+  taunt(by: number): void;
+  pose(by: number, p: AvatarPose): void;
   chat(line: ChatLine): void;
 }
 
@@ -80,7 +80,7 @@ export class Net {
       this.tries = 0;
       const code = this.savedCode();
       this.set({ status: 'open', error: '', signingIn: code !== null });
-      if (code) this.send({ type: 'hello', code });
+      if (code) this.send({ type: 'hello', code, v: VERSION });
       if (this.wanted) this.send({ type: 'peek', room: this.wanted });
     };
     ws.onmessage = e => this.receive(JSON.parse(String(e.data)) as ServerMsg);
@@ -109,8 +109,8 @@ export class Net {
     return true;
   }
 
-  register(nick: string): void { this.set({ error: '' }); this.send({ type: 'register', nick }); }
-  signIn(code: string): void { this.set({ error: '', signingIn: true }); this.typed = code; this.send({ type: 'hello', code }); }
+  register(nick: string): void { this.set({ error: '' }); this.send({ type: 'register', nick, v: VERSION }); }
+  signIn(code: string): void { this.set({ error: '', signingIn: true }); this.typed = code; this.send({ type: 'hello', code, v: VERSION }); }
   private typed: string | null = null;
 
   /** 채팅을 보낸다. 보내지 못했으면 그 까닭을 돌려준다. */
@@ -164,10 +164,7 @@ export class Net {
         return this.handlers?.shot(m.result);
       case 'presence': {
         const { room } = this.view;
-        if (room?.seats[1]) {
-          const [a, b] = room.seats;
-          this.set({ room: { ...room, seats: [{ ...a, connected: m.connected[0] }, { ...b, connected: m.connected[1] }] } });
-        }
+        if (room) this.set({ room: { ...room, seats: room.seats.map((s, i) => ({ ...s, connected: m.connected[i] ?? s.connected })) } });
         return this.handlers?.presence(m.connected, m.clock, m.paused);
       }
       case 'profile': return this.set({ profile: m.profile });
@@ -181,11 +178,11 @@ export class Net {
         this.set({ chat: [...this.view.chat, { ...m.line, id: this.count++, at: performance.now() }].slice(-CHAT.keep) });
         return this.handlers?.chat(m.line);
       case 'chats': return this.set({ chat: m.lines.map(l => ({ ...l, id: this.count++, at: null })) });
-      case 'pose': return this.handlers?.pose(m.pose);
+      case 'pose': return this.handlers?.pose(m.by, m.pose);
       case 'closed':
         // 결과를 보고 있었다면 남겨 두고, 기다리던 방이면 닫는다
         if (this.view.room?.phase === 'over') return this.set({ closed: true });
-        if (this.view.room?.match) this.set({ error: '서버가 다시 켜지면서 하던 경기가 사라졌습니다. 전적에는 남지 않습니다.' });
+        if (this.view.room?.match) this.set({ error: '하던 경기가 사라졌습니다. 서버가 다시 켜졌거나, 오래 끊겨 있어 경기에서 빠졌습니다.' });
         else if (!this.view.room) return;
         this.set({ room: null });
         return this.handlers?.state(null);

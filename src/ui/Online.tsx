@@ -11,7 +11,7 @@ import { HEIGHT } from '../game/player.ts';
 import { Book, signed } from './Book.tsx';
 import { Talk } from './Chat.tsx';
 import { Choice, NumberField } from './fields.tsx';
-import { FourRules, ModeChoice } from './Menu.tsx';
+import { FourRules, ModeChoice, SizeChoice } from './Menu.tsx';
 import { Result, Scoreboard } from './Scoreboard.tsx';
 
 interface Props { game: Game; net: Net; view: View; enter: () => void }
@@ -88,16 +88,16 @@ function Me({ game, view, kind, min = TARGET_RANGE.min, fixed }: { game: Game; v
   const { players } = view.settings, me = players[0], unit = POINT_LABEL[kind];
   return (
     <div className="player">
-      <NumberField id="height-0" label="키" unit="cm" min={HEIGHT.min} max={HEIGHT.max} step={1} value={me.height} onChange={height => game.change({ players: [{ ...me, height }, players[1]] })} />
+      <NumberField id="height-0" label="키" unit="cm" min={HEIGHT.min} max={HEIGHT.max} step={1} value={me.height} onChange={height => game.change({ players: players.with(0, { ...me, height }) })} />
       {!fixed && <NumberField key={`${kind}-${min}`} id="target-0" label="목표" unit="점" min={min * unit} max={TARGET_RANGE.max * unit} step={unit} value={Math.max(min, me.target[kind]) * unit}
-        onChange={v => game.change({ players: [{ ...me, target: { ...me.target, [kind]: v / unit } }, players[1]] })} />}
+        onChange={v => game.change({ players: players.with(0, { ...me, target: { ...me.target, [kind]: v / unit } }) })} />}
     </div>
   );
 }
 
 function Create({ game, net, view, nick }: { game: Game; net: Net; view: View; nick: string }) {
   const { settings } = view, { kind, seconds, ranked, players } = settings;
-  const options: RoomOptions = ranked ? { kind, seconds: seconds || 40, ...RANKED_OPTIONS } : { kind, rules: settings.rules, seconds, ranked: false };
+  const options: RoomOptions = ranked ? { kind, seconds: seconds || 40, ...RANKED_OPTIONS } : { kind, rules: settings.rules, seconds, ranked: false, size: settings.size, team: settings.size === 4 && settings.team };
   const min = ranked ? RANKED.minTarget : TARGET_RANGE.min;
   const [asking, setAsking] = useState(false);
   return (
@@ -105,7 +105,8 @@ function Create({ game, net, view, nick }: { game: Game; net: Net; view: View; n
       <p className="plain"><b>{nick}</b> 님으로 접속했습니다.</p>
       <Choice label="종목" value={kind} options={{ three: SETUPS.three.name, four: SETUPS.four.name }} onChange={k => game.change({ kind: k })} />
       <Choice label="경기 종류" value={ranked ? 'ranked' : 'free'} options={{ free: '자유 경기', ranked: '공식 경기' }} onChange={v => game.change({ ranked: v === 'ranked' })} />
-      {ranked && <small>순위에 반영됩니다. 둘의 목표 점수가 같고, 구경꾼이 난입하지 않습니다.{kind === 'four' && ' 마지막은 3쿠션으로 끝냅니다.'}</small>}
+      {ranked && <small>순위에 반영됩니다. 1:1로만 하고, 둘의 목표 점수가 같고, 구경꾼이 난입하지 않습니다.{kind === 'four' && ' 마지막은 3쿠션으로 끝냅니다.'}</small>}
+      {!ranked && <SizeChoice settings={settings} change={p => game.change(p)} />}
       <Me game={game} view={view} kind={kind} min={min} />
       <Choice label="샷 제한 시간" value={String(options.seconds)} options={Object.fromEntries(SHOT_SECONDS.filter(s => s || !ranked).map(s => [String(s), s ? `${s}초` : '없음']))} onChange={s => game.change({ seconds: Number(s) })} />
       {!ranked && kind === 'four' && <FourRules rules={settings.rules} change={p => game.change(p)} />}
@@ -119,7 +120,7 @@ function Create({ game, net, view, nick }: { game: Game; net: Net; view: View; n
 
 function describe(o: RoomOptions): string {
   return [
-    ...(o.ranked ? ['공식 경기'] : []), SETUPS[o.kind].name, o.seconds ? `샷 제한 ${o.seconds}초` : '시간 제한 없음',
+    ...(o.ranked ? ['공식 경기'] : []), ...(o.size > 2 ? [o.team ? '2:2 팀전' : `${o.size}명 개인전`] : []), SETUPS[o.kind].name, o.seconds ? `샷 제한 ${o.seconds}초` : '시간 제한 없음',
     ...(o.kind === 'four' ? [o.rules.finish ? '마지막은 3쿠션' : '3쿠션 마무리 없음', ...(o.rules.missPenalty ? ['아무 공도 못 맞히면 감점'] : [])] : []),
   ].join(' · ');
 }
@@ -128,7 +129,7 @@ function Join({ game, net, view, invite }: { game: Game; net: Net; view: View; i
   const { kind } = invite.options, me = view.settings.players[0];
   return (
     <form onSubmit={e => { e.preventDefault(); net.send({ type: 'join', room: invite.room, target: me.target[kind], height: me.height }); }}>
-      <p className="plain"><b>{invite.host}</b> 님의 초대 ({invite.options.ranked ? '둘 다 ' : ''}목표 {invite.target * POINT_LABEL[kind]}점)<br />{describe(invite.options)}</p>
+      <p className="plain"><b>{invite.host}</b> 님의 초대 ({invite.options.ranked ? '둘 다 ' : ''}목표 {invite.target * POINT_LABEL[kind]}점)<br />{describe(invite.options)}{invite.options.size > 2 && <><br />지금 {invite.count}명이 기다립니다.</>}</p>
       <Me game={game} view={view} kind={kind} fixed={invite.options.ranked} />
       <button type="submit">대결 참가</button>
       <button type="button" className="plain" onClick={() => net.forgetInvite()}>참가하지 않기</button>
@@ -137,45 +138,81 @@ function Join({ game, net, view, invite }: { game: Game; net: Net; view: View; i
 }
 
 function InRoom({ net, n, view, enter }: { net: Net; n: NetView; view: View; enter: () => void }) {
-  const room = n.room!, rival = room.seats[1 - room.you];
+  const room = n.room!, { size } = room.options, many = room.seats.length > 2;
   const [quitting, setQuitting] = useState(false);
-  if (!rival || !view.match) {
+  if (room.phase === 'waiting' || !view.match) {
     const link = `${n.origin ? `${n.origin}/` : location.origin + location.pathname}?room=${room.room}`;
     const local = !n.origin && ['localhost', '127.0.0.1'].includes(location.hostname);
     return (
       <>
         {n.newCode && <NewCode code={n.newCode} done={() => net.codeSeen()} />}
-        <p className="plain">친구에게 이 링크를 보내세요. 들어오면 바로 시작합니다.<br />{describe(room.options)}</p>
+        <p className="plain">친구에게 이 링크를 보내세요. {size === 2 ? '들어오면 바로 시작합니다.' : room.options.team ? '네 명이 모이면 방장이 시작합니다.' : `${size}명이 모이면 바로 시작합니다.`}<br />{describe(room.options)}</p>
         <span className="row"><input type="text" readOnly aria-label="초대 링크" value={link} onFocus={e => e.target.select()} /><Copy text={link} /></span>
         {local && <small>지금은 이 PC에서만 열리는 주소입니다. 다른 곳에 있는 친구와 하려면 서버를 npm run share로 켜 주세요.</small>}
-        <button type="button" className="plain" onClick={() => net.leave()}>방 닫기</button>
+        {size > 2 && <Lobby net={net} room={room} />}
+        <button type="button" className="plain" onClick={() => net.leave()}>{room.seats.length > 1 ? '방 나가기' : '방 닫기'}</button>
       </>
     );
   }
   if (view.match.winner !== null) {
-    const asked = room.rematch[room.you];
+    const mine = room.rematch[room.you], { asked } = answers(room);
     return (
       <>
         <Result match={view.match} ending={room.ending} />
         <Standing room={room} />
-        {n.closed ? <p className="plain">{rival.nick} 님이 나갔습니다.</p>
-          : <button type="button" disabled={asked} onClick={() => net.send({ type: 'rematch' })}>{asked ? '상대의 답을 기다리는 중' : room.rematch[1 - room.you] ? '다시 대결 받아들이기' : '다시 대결 신청'}</button>}
+        {n.closed ? <p className="plain">{gone(room)}.</p>
+          : <button type="button" disabled={mine} onClick={() => net.send({ type: 'rematch' })}>{mine ? (many ? '다른 사람의 답을 기다리는 중' : '상대의 답을 기다리는 중') : asked ? '다시 대결 받아들이기' : '다시 대결 신청'}</button>}
         <button type="button" className="plain" onClick={() => net.leave()}>방 나가기</button>
       </>
     );
   }
+  const missing = away(room), rivals = room.seats.filter((_, i) => i !== room.you).map(s => s.nick).join(', '), out = view.match.players[room.you]?.gone;
+  const turn = view.match.turn === room.you ? '내 차례' : many ? `${view.match.players[view.match.turn].name} 님 차례` : '상대 차례';
   return (
     <>
-      <p className="plain">{rival.connected ? `${rival.nick} 님과 대결 중입니다. ${view.match.turn === room.you ? '내 차례' : '상대 차례'}입니다${view.clock !== null ? ` (${view.clock}초)` : ''}.` : `${rival.nick} 님의 연결이 끊겨 기다리는 중입니다.`}</p>
+      <p className="plain">{missing ? `${missing} 님의 연결이 끊겨 기다리는 중입니다.` : `${out ? '이번 경기에서 빠져 구경하는 중입니다' : `${rivals} 님과 대결 중입니다`}. ${turn}입니다${view.clock !== null ? ` (${view.clock}초)` : ''}.`}</p>
       <Scoreboard match={view.match} />
       <Standing room={room} />
       <button type="button" onClick={enter}>경기장으로</button>
-      {quitting
-        ? <span className="row"><small>기권하면 이 경기는 패배입니다.</small><button type="button" className="plain" onClick={() => { setQuitting(false); net.send({ type: 'resign' }); }}>기권하기</button></span>
+      {out ? <button type="button" className="plain" onClick={() => net.leave()}>방 나가기</button> : quitting
+        ? <span className="row"><small>{many ? '나만 빠지고 나머지는 이어서 합니다.' : '기권하면 이 경기는 패배입니다.'}</small><button type="button" className="plain" onClick={() => { setQuitting(false); net.send({ type: 'resign' }); }}>기권하기</button></span>
         : <button type="button" className="plain" onClick={() => setQuitting(true)}>기권</button>}
     </>
   );
 }
+
+/** 여럿이 하는 방에 모인 사람. 방장은 먼저 시작하거나 팀의 짝을 바꿀 수 있다. */
+function Lobby({ net, room }: { net: Net; room: RoomState }) {
+  const { seats, options: { size, team }, host, you } = room, full = seats.length === size, boss = host === you;
+  return (
+    <>
+      <ol className="lobby">
+        {Array.from({ length: size }, (_, i) => {
+          const s = seats[i];
+          return <li key={i} className={s ? '' : 'empty'}>{team && <><i className={i % 2 ? 'yellow' : 'white'} />{i % 2 + 1}팀 </>}{s ? <><b>{s.nick}</b>{i === host && ' (방장)'}{!s.connected && ' · 연결 끊김'}</> : '기다리는 중'}</li>;
+        })}
+      </ol>
+      {!boss ? <p className="plain">{team && full ? '방장이 시작하기를 기다리는 중입니다.' : `${seats.length}/${size}명이 모였습니다.`}</p> : (
+        <>
+          {team && full && <button type="button" className="plain" onClick={() => net.send({ type: 'teams' })}>팀 바꾸기</button>}
+          {(team ? full : seats.length >= 2) && <button type="button" onClick={() => net.send({ type: 'start' })}>{full ? '시작하기' : `${seats.length}명으로 시작하기`}</button>}
+        </>
+      )}
+    </>
+  );
+}
+
+const nicks = (list: { nick: string }[]) => list.map(s => s.nick).join(', ');
+/** 경기를 멈추고 기다려야 하는 사람. 여럿이면 끊긴 사람의 차례에만 멈춘다 */
+export function away({ seats, match }: RoomState): string {
+  return nicks(seats.filter((s, i) => !s.connected && !s.left && !match?.players[i]?.gone && (seats.length === 2 || match?.turn === i)));
+}
+/** 다시 하자고 한 사람과 아직 답하지 않은 사람(나는 빼고) */
+export function answers({ seats, rematch, you }: RoomState): { asked: string; silent: string } {
+  const others = seats.map((s, i) => ({ ...s, i })).filter(s => s.i !== you && !s.left);
+  return { asked: nicks(others.filter(s => rematch[s.i])), silent: nicks(others.filter(s => !rematch[s.i])) };
+}
+export const gone = ({ seats, you }: RoomState) => seats.length === 2 ? `${seats[1 - you].nick} 님이 나갔습니다` : '함께할 사람이 모자라 방이 닫혔습니다';
 
 /** 맞대결 승패와, 끝난 공식 경기의 순위 점수 변화 */
 export function Standing({ room }: { room: RoomState }) {

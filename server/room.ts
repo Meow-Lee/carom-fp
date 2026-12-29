@@ -12,7 +12,7 @@ import { TAUNT } from '../shared/protocol.ts';
 import type { AvatarPose, Ending, Phase, RoomOptions, RoomState, ServerMsg } from '../shared/protocol.ts';
 import type { RatingResult, Tally } from '../shared/records.ts';
 import { canTaunt, judge } from '../shared/rules/judge.ts';
-import { applyShot, newMatch } from '../shared/rules/match.ts';
+import { applyShot, newMatch, withdraw } from '../shared/rules/match.ts';
 import type { Match } from '../shared/rules/match.ts';
 import { openingBalls, SETUPS } from '../shared/setups.ts';
 import type { Player } from './players.ts';
@@ -28,9 +28,9 @@ export const AWAY_LIMIT = 90_000;
 /** 상대를 기다리는 방과 끝난 방을, 아무도 없을 때 남겨 두는 시간 */
 const IDLE_LIMIT = 10 * 60_000;
 
-interface Slot { player: Player; height: number; target: number; connected: boolean; away: number; since: number; timer?: ReturnType<typeof setTimeout>; rematch: boolean; body: Condition; bodyAt: number; /** 다음에 칠 샷의 난수 */ luck: number; /** 최근에 말한 때 */ spoken: number[] }
+interface Slot { player: Player; /** 들어온 순서 */ order: number; /** 방을 나감 */ left: boolean; height: number; target: number; connected: boolean; away: number; since: number; timer?: ReturnType<typeof setTimeout>; rematch: boolean; body: Condition; bodyAt: number; /** 다음에 칠 샷의 난수 */ luck: number; /** 최근에 말한 때 */ spoken: number[] }
 
-/** 두 사람의 경기 하나. 점수와 공 위치는 모두 여기서 정한다. */
+/** 둘에서 넷이 하는 경기 하나. 점수와 공 위치는 모두 여기서 정한다. */
 export class Room {
   readonly id: string;
   readonly options: RoomOptions;
@@ -44,11 +44,14 @@ export class Room {
   private bonus = 0;
   /** 구르던 공이 멈추는 때. 전달이 늦는 것을 봐서 조금 이르게 잡는다. */
   private stopped = 0;
-  /** 세러머니를 할 수 있는 사람과 때. 한 번 하면 없어진다. */
-  private mock: { by: number; from: number; until: number } | null = null;
+  /** 실수한 사람(not) 말고 누구든 먼저 누른 한 명이 세러머니를 할 수 있는 때. 한 번 하면 없어진다. */
+  private mock: { not: number; from: number; until: number } | null = null;
   /** 최근 채팅. DB에는 저장하지 않고 방과 함께 사라진다 */
   private chats: ChatLine[] = [];
   private ending: Ending | null = null;
+  /** 공이 구르는 사이에 빠진 사람. 공이 멈추면 처리한다 */
+  private quitting: { slot: Slot; ending: Ending }[] = [];
+  private count = 0;
   private key = '';
   private startedAt = 0;
   /** 이번 경기에서 한 번이라도 쳤는지 */
@@ -61,45 +64,73 @@ export class Room {
   private timer?: ReturnType<typeof setTimeout>;
   private idle?: ReturnType<typeof setTimeout>;
   private readonly send: (player: number, msg: ServerMsg) => void;
-  private readonly closed: (room: Room) => void;
+  /** 플레이어가 방을 떠났다. 마지막 사람이면 방도 없어진다 */
+  private readonly gone: (room: Room, player: number) => void;
   private readonly records: Records;
 
-  constructor(id: string, options: RoomOptions, records: Records, send: (player: number, msg: ServerMsg) => void, closed: (room: Room) => void) {
+  constructor(id: string, options: RoomOptions, records: Records, send: (player: number, msg: ServerMsg) => void, gone: (room: Room, player: number) => void) {
     this.id = id;
     this.options = options;
     this.records = records;
     this.balls = openingBalls(options.kind, 0);
     this.send = send;
-    this.closed = closed;
+    this.gone = gone;
   }
 
-  get host(): { nick: string; target: number } { return { nick: this.slots[0].player.nick, target: this.slots[0].target }; }
-  get open(): boolean { return this.phase === 'waiting' && this.slots.length === 1; }
-  get members(): number[] { return this.slots.map(s => s.player.id); }
+  /** 먼저 들어온 사람이 방장이다. 끊겨 있으면 그다음 사람이 맡는다 */
+  private get chief(): Slot {
+    const by = this.members.toSorted((a, b) => a.order - b.order);
+    return by.find(s => s.connected) ?? by[0];
+  }
+  get host(): { nick: string; target: number; count: number } { const { player, target } = this.chief; return { nick: player.nick, target, count: this.slots.length }; }
+  get open(): boolean { return this.phase === 'waiting' && this.slots.length < this.options.size; }
+  /** 방에 남아 있는 사람 */
+  private get members(): Slot[] { return this.slots.filter(s => !s.left); }
+  get empty(): boolean { return this.members.length === 0; }
+  /** 두 사람의 경기에서는 한쪽이 끊기면 멈추고 기다린다. 여럿이면 끊긴 사람의 차례에만 멈춘다 */
+  private get duel(): boolean { return this.match?.players.length === 2; }
 
   add(player: Player, target: number, height: number): void {
     if (this.options.ranked && this.slots.length) target = this.slots[0].target; // 공식 경기는 목표가 같다
-    this.slots.push({ player, target, height, connected: true, away: 0, since: 0, rematch: false, body: rested(), bodyAt: 0, luck: Math.random(), spoken: [] });
-    if (this.slots.length === 2) this.begin(); else this.sync();
+    this.slots.push({ player, order: this.count++, left: false, target, height, connected: true, away: 0, since: 0, rematch: false, body: rested(), bodyAt: 0, luck: Math.random(), spoken: [] });
+    // 팀전은 방장이 짝을 정한 뒤 시작한다
+    if (this.slots.length === this.options.size && !this.options.team) this.begin(); else this.sync();
     this.sendChats(player.id);
   }
 
+  /** 방장이 시작한다. 개인전은 두 명부터, 팀전은 네 명이 모두 있어야 한다. */
+  start(id: number): void {
+    if (this.phase === 'waiting' && this.chief.player.id === id && this.slots.length >= this.least) this.begin();
+  }
+
+  /** 방장이 팀의 짝을 바꾼다. 세 번이면 모든 짝을 거쳐 처음으로 돌아온다. */
+  mixTeams(id: number): void {
+    if (this.phase !== 'waiting' || !this.options.team || this.chief.player.id !== id || this.slots.length < 4) return;
+    const [a, b, c, d] = this.slots;
+    this.slots = [a, c, d, b];
+    this.sync();
+  }
+
+  /** 경기를 하는 데 필요한 사람 수 */
+  private get least(): number { return this.options.team ? 4 : 2; }
+
   private begin(): void {
     const { kind, rules, seconds } = this.options;
-    this.match = newMatch(kind, rules, this.slots.map(s => ({ name: s.player.nick, target: s.target })));
+    this.match = newMatch(kind, rules, this.slots.map(s => ({ name: s.player.nick, target: s.target })), this.options.team);
     this.balls = openingBalls(kind, 0);
     this.quiet = 0;
     this.mock = null;
+    this.quitting = [];
     this.ending = null;
     this.key = randomText(20);
     this.startedAt = Date.now();
     this.played = false;
     this.ratings = null;
-    this.tally = this.records.between(this.slots[0].player.id, this.slots[1].player.id, kind);
+    this.tally = this.duel ? this.records.between(this.slots[0].player.id, this.slots[1].player.id, kind) : null;
     for (const s of this.slots) { s.rematch = false; s.away = 0; s.body = rested(); }
     clearTimeout(this.idle);
     this.aim(seconds ? seconds * 1000 + ENTRY : null);
-    // 방장이 끊긴 사이에 상대가 들어온 경우
+    // 끊긴 사람이 있는 채로 시작한 경우
     for (const s of this.slots) if (!s.connected) { s.since = Date.now(); this.expect(s); }
     this.sync();
   }
@@ -108,7 +139,7 @@ export class Room {
 
   /** 다시 들어온 플레이어에게 지금 상태를 모두 보낸다. */
   connect(id: number): void {
-    const s = this.slot(id);
+    const s = this.slot(id), { chief } = this;
     if (!s.connected) {
       s.connected = true;
       s.away += Date.now() - s.since;
@@ -118,7 +149,7 @@ export class Room {
     clearTimeout(this.idle);
     this.send(id, { type: 'state', state: this.state(this.slots.indexOf(s)) });
     this.sendChats(id);
-    this.presence();
+    if (this.phase === 'waiting' && chief !== this.chief) this.sync(); else this.presence();
   }
 
   disconnect(id: number): void {
@@ -126,45 +157,44 @@ export class Room {
     if (!s.connected) return;
     s.connected = false;
     s.since = Date.now();
-    if (this.playing) { this.pause(); this.expect(s); }
-    this.presence();
+    if (this.playing) { this.pause(); if (!this.out(s)) this.expect(s); }
+    if (this.phase === 'waiting') this.sync(); else this.presence();
     this.watchIdle();
   }
 
-  /** 경기 중 끊긴 사람을 정해진 시간까지만 기다린다. */
+  /** 경기 중 끊긴 사람을 정해진 시간까지만 기다린다. 두 사람의 경기에서는 끝난 뒤 돌아와 다시 할 수 있게 자리를 남긴다. */
   private expect(s: Slot): void {
     clearTimeout(s.timer);
-    s.timer = setTimeout(() => this.finish(this.slots[0] === s ? 1 : 0, 'left'), Math.max(0, AWAY_LIMIT - s.away));
+    s.timer = setTimeout(() => { const { duel } = this; this.quit(s, 'left'); if (!duel) this.depart(s); }, Math.max(0, AWAY_LIMIT - s.away));
   }
 
   private watchIdle(): void {
     clearTimeout(this.idle);
-    if (!this.playing && this.slots.every(s => !s.connected)) this.idle = setTimeout(() => this.close(), IDLE_LIMIT);
+    if (!this.playing && this.members.every(s => !s.connected)) this.idle = setTimeout(() => this.close(), IDLE_LIMIT);
   }
 
   private presence(): void {
     if (this.slots.length < 2) return;
-    const connected: [boolean, boolean] = [this.slots[0].connected, this.slots[1].connected];
-    this.all({ type: 'presence', connected, clock: this.clock(), paused: this.left !== null });
+    this.all({ type: 'presence', connected: this.slots.map(s => s.connected), clock: this.clock(), paused: this.left !== null });
   }
 
   // ---- 경기 ----
 
   shot(id: number, asked: Shot): void {
-    const by = this.slots.findIndex(s => s.player.id === id) as 0 | 1;
+    const by = this.slots.findIndex(s => s.player.id === id);
     // 브라우저는 공이 멈추자마자 칠 수 있으므로, 제한 시간이 시작되기 전이라도 멈춘 뒤에 온 샷은 받는다
     const open = this.phase === 'aim' || (this.phase === 'rolling' && this.match?.winner === null && Date.now() >= this.stopped);
     if (!open || !this.match || this.match.turn !== by) return this.reject(by);
-    const { table } = SETUPS[this.options.kind], shooter = this.slots[by], shot = { ...asked, slip: slips(this.body(shooter), asked.side, asked.top, shooter.luck) };
+    const { table } = SETUPS[this.options.kind], cue = this.match.ball, shooter = this.slots[by], shot = { ...asked, slip: slips(this.body(shooter), asked.side, asked.top, shooter.luck) };
     const len = Math.hypot(shot.dirX, shot.dirY);
-    const min = Math.sin(minCueLift(table, this.balls, by, { x: shot.dirX / len, y: shot.dirY / len }, shot.side, shot.top));
+    const min = Math.sin(minCueLift(table, this.balls, cue, { x: shot.dirX / len, y: shot.dirY / len }, shot.side, shot.top));
     if (shot.lift < min - 0.001) return this.reject(by); // 쿠션이나 공을 통과하는 큐
     // 난입이 뽑히면 바람을 넣어 다시 계산하고, 그 결과를 그대로 판정한다
-    const raids = !this.options.ranked, plain = simulate(table, this.balls, by, shot, raids);
-    const gust = raids ? planGust(this.quiet, table, plain, by, shot, Math.random) : null;
+    const raids = !this.options.ranked, plain = simulate(table, this.balls, cue, shot, raids);
+    const gust = raids ? planGust(this.quiet, table, plain, cue, shot, Math.random) : null;
     this.quiet = gust ? 0 : this.quiet + 1;
-    const { events, final, duration } = gust ? simulate(table, this.balls, by, shot, false, gust) : plain;
-    const judgement = judge(this.options.kind, events, by);
+    const { events, final, duration } = gust ? simulate(table, this.balls, cue, shot, false, gust) : plain;
+    const judgement = judge(this.options.kind, events, cue);
     const { match, change } = applyShot(this.match, judgement);
     this.played = true;
     this.match = match;
@@ -180,10 +210,15 @@ export class Room {
     const now = Date.now();
     this.bonus = 0;
     this.stopped = now + rest - SETTLE - 1000;
-    this.mock = canTaunt(judgement) ? { by: 1 - by, from: this.stopped, until: now + rest + TAUNT.window * 1000 } : null;
+    this.mock = canTaunt(judgement) ? { not: by, from: this.stopped, until: now + rest + TAUNT.window * 1000 } : null;
     this.timer = setTimeout(() => {
       if (match.winner !== null) this.finish(match.winner, 'complete');
-      else { this.aim(next === null ? null : next + this.bonus); this.presence(); }
+      else {
+        this.aim(next === null ? null : next + this.bonus);
+        const { quitting } = this;
+        this.quitting = [];
+        if (quitting.length) for (const q of quitting) this.quit(q.slot, q.ending); else this.presence();
+      }
     }, rest);
   }
 
@@ -199,8 +234,8 @@ export class Room {
 
   /** 상대가 실수한 직후 한 번 도발한다. 춤추는 동안 제한 시간에서 손해 보지 않게 그만큼 더해 준다. */
   taunt(id: number): void {
-    const by = this.slots.findIndex(s => s.player.id === id) as 0 | 1, now = Date.now();
-    if (!this.mock || this.mock.by !== by || now < this.mock.from || now > this.mock.until) return;
+    const by = this.slots.findIndex(s => s.player.id === id), now = Date.now();
+    if (!this.mock || this.mock.not === by || now < this.mock.from || now > this.mock.until) return;
     this.mock = null;
     this.all({ type: 'taunt', by });
     if (this.phase === 'rolling') this.bonus = TAUNT.time * 1000;
@@ -217,10 +252,7 @@ export class Room {
 
   /** 취기는 시간이 지나면 가신다. */
   private body(s: Slot): Condition { return sober(s.body, (Date.now() - s.bodyAt) / 1000); }
-  private conditions(): [Condition, Condition] {
-    const [a, b] = this.slots;
-    return [this.body(a), b ? this.body(b) : rested()];
-  }
+  private conditions(): Condition[] { return this.slots.map(s => this.body(s)); }
 
   private reject(by: number): void {
     this.send(this.slots[by].player.id, { type: 'state', state: this.state(by, 'rejected') });
@@ -235,15 +267,29 @@ export class Room {
     this.sync('timeout');
   }
 
-  resign(id: number): void {
-    if (this.playing) this.finish(this.slots[0].player.id === id ? 1 : 0, 'resign');
+  /** 기권한다. 셋 이상이면 그 사람만 빠지고 나머지는 이어서 한다. 방에는 남아 구경할 수 있다. */
+  resign(id: number): void { if (this.playing) this.quit(this.slot(id), 'resign'); }
+
+  /** 이번 경기에서 이미 빠졌는지 */
+  private out(s: Slot): boolean { return this.match?.players[this.slots.indexOf(s)].gone ?? false; }
+
+  private quit(s: Slot, ending: Ending): void {
+    if (!this.playing || this.out(s)) return;
+    clearTimeout(s.timer);
+    // 구르는 중에 차례를 바꾸면 화면이 건너뛰므로 멈춘 뒤에 뺀다. 두 사람의 경기는 바로 끝난다
+    if (!this.duel && this.phase === 'rolling') { if (!this.quitting.some(q => q.slot === s)) this.quitting.push({ slot: s, ending }); return; }
+    const { match, change } = withdraw(this.match!, this.slots.indexOf(s));
+    this.match = match;
+    if (match.winner !== null) return this.finish(match.winner, ending);
+    if (change === 'switch') { this.aim(this.options.seconds ? this.options.seconds * 1000 : null); this.sync('quit'); } else this.sync();
   }
 
   rematch(id: number): void {
     if (this.phase !== 'over') return;
     this.slot(id).rematch = true;
-    // 다음 판은 선공을 바꾼다
-    if (this.slots.every(s => s.rematch && s.connected)) { this.slots.reverse(); this.begin(); } else this.sync();
+    const { members } = this;
+    // 다음 판은 다음 사람부터 친다. 한 칸씩 밀어도 팀은 그대로다
+    if (members.length >= this.least && members.every(s => s.rematch && s.connected)) { this.slots = [...members.slice(1), members[0]]; this.begin(); } else this.sync();
   }
 
   chat(id: number, raw: string): void {
@@ -257,24 +303,44 @@ export class Room {
   private sendChats(id: number): void { if (this.chats.length) this.send(id, { type: 'chats', lines: this.chats }); }
 
   pose(id: number, pose: AvatarPose): void {
-    for (const s of this.slots) if (s.player.id !== id && s.connected) this.send(s.player.id, { type: 'pose', pose });
+    const by = this.slots.findIndex(s => s.player.id === id);
+    this.slots.forEach((s, i) => { if (i !== by && s.connected) this.send(s.player.id, { type: 'pose', by, pose }); });
   }
 
-  /** 방을 나간다. 경기 중이면 기권이다. 한 사람이 나가면 방은 닫힌다. */
+  /** 방을 나간다. 경기 중이면 기권이다. */
   leave(id: number): void {
+    const s = this.slot(id);
     this.resign(id);
-    this.close();
+    this.depart(s);
+  }
+
+  /** 자리를 비운다. 남은 사람으로 더 할 수 없으면 방을 닫는다. */
+  private depart(s: Slot): void {
+    if (s.left) return;
+    this.send(s.player.id, { type: 'closed' });
+    s.left = true;
+    s.connected = false;
+    clearTimeout(s.timer);
+    this.gone(this, s.player.id);
+    if (this.phase === 'waiting') this.slots = this.members;
+    const { members } = this;
+    if (!members.length || (this.phase === 'over' && members.length < this.least)) return this.close();
+    // 남은 사람이 모두 다시 하기로 한 뒤 한 명이 나갔으면 바로 시작한다
+    if (this.phase === 'over' && members.every(m => m.rematch && m.connected)) return this.rematch(members[0].player.id);
+    // 구르는 중에 상태를 통째로 보내면 화면이 건너뛴다. 공이 멈추면 다시 알린다
+    if (this.phase === 'rolling') this.presence(); else this.sync();
+    this.watchIdle();
   }
 
   close(): void {
     this.stopClock();
     clearTimeout(this.idle);
-    for (const s of this.slots) clearTimeout(s.timer);
-    this.closed(this);
-    this.all({ type: 'closed' });
+    const { members } = this;
+    for (const s of members) { clearTimeout(s.timer); s.left = true; }
+    for (const s of members) { this.gone(this, s.player.id); if (s.connected) this.send(s.player.id, { type: 'closed' }); }
   }
 
-  private finish(winner: 0 | 1 | 'draw', ending: Ending): void {
+  private finish(winner: number | 'draw', ending: Ending): void {
     if (!this.playing) return;
     this.stopClock();
     for (const s of this.slots) clearTimeout(s.timer);
@@ -283,17 +349,17 @@ export class Room {
     this.ending = ending;
     this.save(ending);
     this.sync();
-    this.watchIdle();
+    if (this.members.length < this.least) this.close(); else this.watchIdle();
   }
 
   /** 결과를 전적에 남긴다. 아무도 치지 않고 끝난 경기는 남기지 않는다. */
   private save(ending: Ending): void {
     if (!this.played) return;
-    const [a, b] = this.slots.map(s => s.player.id);
+    const ids = this.slots.map(s => s.player.id), [a, b] = ids;
     try {
-      this.ratings = this.records.save({ key: this.key, options: this.options, players: [a, b], match: this.match!, ending, startedAt: this.startedAt });
-      this.tally = this.records.between(a, b, this.options.kind);
-    } catch (e) { console.error('경기 결과를 저장하지 못했습니다:', e); } // 저장에 실패해도 두 사람에게 결과는 보여 준다
+      this.ratings = this.records.save({ key: this.key, options: this.options, players: ids, match: this.match!, ending, startedAt: this.startedAt });
+      if (this.duel) this.tally = this.records.between(a, b, this.options.kind);
+    } catch (e) { console.error('경기 결과를 저장하지 못했습니다:', e); } // 저장에 실패해도 결과는 보여 준다
   }
 
   // ---- 제한 시간 ----
@@ -307,14 +373,16 @@ export class Room {
   }
 
   private pause(): void {
-    if (this.phase !== 'aim' || this.left !== null || !this.options.seconds) return;
+    if (this.allHere || this.phase !== 'aim' || this.left !== null || !this.options.seconds) return;
     this.left = Math.max(0, this.deadline - Date.now());
     clearTimeout(this.timer);
   }
 
-  /** 둘 다 접속해 있을 때만 시간이 흐른다. */
+  /** 시간이 흐르려면 접속해 있어야 하는 사람이 모두 있는지 */
+  private get allHere(): boolean { return this.duel ? this.slots.every(s => s.connected) : this.slots[this.match!.turn].connected; }
+
   private resume(): void {
-    if (this.phase !== 'aim' || this.left === null || this.slots.some(s => !s.connected)) return;
+    if (this.phase !== 'aim' || this.left === null || !this.allHere) return;
     const ms = Math.max(5000, this.left);
     this.left = null;
     this.deadline = Date.now() + ms;
@@ -338,12 +406,11 @@ export class Room {
   }
 
   private state(you: number, note: RoomState['note'] = null): RoomState {
-    const seat = (s: Slot) => ({ nick: s.player.nick, height: s.height, target: s.target, connected: s.connected });
-    const [a, b] = this.slots;
     return {
-      room: this.id, you: you as 0 | 1, phase: this.phase, options: this.options, seats: [seat(a), b ? seat(b) : null],
+      room: this.id, you, host: this.slots.indexOf(this.chief), phase: this.phase, options: this.options,
+      seats: this.slots.map(s => ({ nick: s.player.nick, height: s.height, target: s.target, connected: s.connected, left: s.left })),
       match: this.match, balls: this.balls, clock: this.clock(), paused: this.left !== null, ending: this.ending,
-      rematch: [a.rematch, b?.rematch ?? false], conditions: this.conditions(), luck: this.slots[you].luck, tally: this.tally, ratings: this.ratings, note,
+      rematch: this.slots.map(s => s.rematch), conditions: this.conditions(), luck: this.slots[you].luck, tally: this.tally, ratings: this.ratings, note,
     };
   }
 }

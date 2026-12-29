@@ -11,11 +11,11 @@ import { CHAT, cleanChat } from '../shared/chat.ts';
 import { minCueLift } from '../shared/cue-lift.ts';
 import type { Shot } from '../shared/physics/cue.ts';
 import { simulate } from '../shared/physics/simulate.ts';
-import { CLOSE_REPLACED, parseClient, TAUNT } from '../shared/protocol.ts';
+import { CLOSE_REPLACED, parseClient, TAUNT, VERSION } from '../shared/protocol.ts';
 import type { ClientMsg, RoomState, ServerMsg, ShotResult } from '../shared/protocol.ts';
 import { SETUPS } from '../shared/setups.ts';
 
-const OPTIONS = { kind: 'three', seconds: 40, ranked: false, rules: { finish: true, missPenalty: false } } as const;
+const OPTIONS = { kind: 'three', seconds: 40, ranked: false, size: 2, team: false, rules: { finish: true, missPenalty: false } } as const;
 const POSE = { x: 0, y: -1.5, z: 1.6, yaw: 0, pitch: 0, fx: 0, fy: -1.5, cue: null, act: null };
 
 /** 가짜 연결. 받은 메시지를 모아 둔다. */
@@ -94,8 +94,8 @@ describe('온라인 경기', () => {
 
   function game(options: object = OPTIONS, target = 5) {
     const a = client(hub), b = client(hub);
-    a.send({ type: 'register', nick: '민수' });
-    b.send({ type: 'register', nick: '영희' });
+    a.send({ type: 'register', nick: '민수', v: VERSION });
+    b.send({ type: 'register', nick: '영희', v: VERSION });
     a.send({ type: 'create', options, target, height: 170 });
     const { room } = a.state();
     b.send({ type: 'peek', room });
@@ -104,7 +104,7 @@ describe('온라인 경기', () => {
     return { a, b, room };
   }
   /** 방에 들어온 연결을 끊었다가 코드로 다시 잇는다 */
-  const back = (c: ReturnType<typeof client>) => { const n = client(hub); n.send({ type: 'hello', code: c.code }); return n; };
+  const back = (c: ReturnType<typeof client>) => { const n = client(hub); n.send({ type: 'hello', code: c.code, v: VERSION }); return n; };
 
   it('상대가 들어오면 시작하고 목표는 각자 정한 값이다', () => {
     const { a, b } = game();
@@ -174,7 +174,7 @@ describe('온라인 경기', () => {
   });
   it('방장이 끊긴 사이에 상대가 들어와도 한도가 지나면 끝난다', () => {
     const a = client(hub), b = client(hub);
-    a.send({ type: 'register', nick: '민수' }); b.send({ type: 'register', nick: '영희' });
+    a.send({ type: 'register', nick: '민수', v: VERSION }); b.send({ type: 'register', nick: '영희', v: VERSION });
     a.send({ type: 'create', options: OPTIONS, target: 5, height: 170 });
     a.drop();
     b.send({ type: 'join', room: a.state().room, target: 5, height: 170 });
@@ -248,7 +248,7 @@ describe('온라인 경기', () => {
         expect(r.judgement.miscue).toBe(r.shot.slip);
         slipped[turn].push(r.shot.slip!);
         if (i > 1) expect(me.last('luck').luck).toBe(0.1);
-        balls = r.balls; turn = r.match.turn;
+        balls = r.balls; turn = r.match.ball;
         vi.advanceTimersByTime(r.rest + 10);
       }
       // 확률이 10%를 넘는 네 번째 샷부터 난다
@@ -267,7 +267,7 @@ describe('온라인 경기', () => {
         const r: ShotResult = me.result()!;
         expect(r.balls).toEqual(simulate(SETUPS.three.table, balls, turn, r.shot, true, r.gust).final);
         gusts.push(r.gust !== null);
-        balls = r.balls; turn = r.match.turn;
+        balls = r.balls; turn = r.match.ball;
         vi.advanceTimersByTime(r.rest + 10);
       }
       expect(gusts).toEqual([false, false, false, true, false, false, false, true]);
@@ -309,7 +309,7 @@ describe('온라인 경기', () => {
   });
   it('찬 방과 없는 방에는 들어갈 수 없다', () => {
     const { room } = game(), c = client(hub);
-    c.send({ type: 'register', nick: '철수' });
+    c.send({ type: 'register', nick: '철수', v: VERSION });
     c.send({ type: 'join', room, target: 5, height: 170 });
     expect(c.last('denied').reason).toBe('room');
     c.send({ type: 'peek', room: 'NOPE' });
@@ -319,7 +319,7 @@ describe('온라인 경기', () => {
     const c = client(hub, '9');
     c.send({ type: 'create', options: OPTIONS, target: 5, height: 170 });
     expect(c.got).toEqual([]);
-    for (let i = 0; i < 11; i++) c.send({ type: 'hello', code: `WRONG${i}` });
+    for (let i = 0; i < 11; i++) c.send({ type: 'hello', code: `WRONG${i}`, v: VERSION });
     expect(c.last('denied').reason).toBe('busy');
   });
   it('자세는 상대에게만 전하고, 너무 많이 보내면 끊는다', () => {
@@ -332,7 +332,7 @@ describe('온라인 경기', () => {
   });
   it('채팅은 같은 방에만 전하고, 5초에 다섯 번까지 받고, 최근 30개를 다시 들어온 사람에게 보여 준다', () => {
     const c = client(hub);
-    c.send({ type: 'register', nick: '철수' });
+    c.send({ type: 'register', nick: '철수', v: VERSION });
     c.send({ type: 'chat', text: '방 밖' }); // 방에 없으면 버린다
     const { a, b } = game();
     a.send({ type: 'chat', text: ' 잘 부탁해요 ' });
@@ -350,12 +350,148 @@ describe('온라인 경기', () => {
   });
   it('기다리면서 한 말을 나중에 들어온 사람도 본다', () => {
     const a = client(hub), b = client(hub);
-    a.send({ type: 'register', nick: '민수' }); b.send({ type: 'register', nick: '영희' });
+    a.send({ type: 'register', nick: '민수', v: VERSION }); b.send({ type: 'register', nick: '영희', v: VERSION });
     a.send({ type: 'create', options: OPTIONS, target: 5, height: 170 });
     expect(a.last('chats')).toBeUndefined();
     a.send({ type: 'chat', text: '기다리는 중' });
     b.send({ type: 'join', room: a.state().room, target: 5, height: 170 });
     expect(b.last('chats').lines).toEqual([{ nick: '민수', text: '기다리는 중' }]);
+  });
+  describe('셋 이상', () => {
+    type Client = ReturnType<typeof client>;
+    const NICKS = ['민수', '영희', '철수', '지우'];
+    function party(size: number, team = false, join = size) {
+      const all = NICKS.slice(0, join).map(nick => { const c = client(hub); c.send({ type: 'register', nick, v: VERSION }); return c; });
+      all[0].send({ type: 'create', options: { ...OPTIONS, size, team }, target: 3, height: 170 });
+      for (const c of all.slice(1)) c.send({ type: 'join', room: all[0].state().room, target: 3, height: 170 });
+      return all;
+    }
+    const names = (c: Client) => c.state().match!.players.map(p => p.name).join();
+    const turn = (c: Client) => { const m = c.state().match!; return m.players[m.turn].name + m.ball; };
+    /** 지금 차례인 사람이 아무 공도 맞히지 않게 살살 치고 멈출 때까지 기다린다 */
+    const miss = (all: Client[]) => {
+      const last = all[0].got.findLast(m => m.type === 'shot' || m.type === 'state')!;
+      const { match, balls } = last.type === 'shot' ? last.result : (last as { state: RoomState }).state;
+      const me = all.find(c => c.state().you === match!.turn)!;
+      me.send({ type: 'shot', shot: aim({ balls }, match!.ball, Math.PI, 0.3) });
+      const r = me.result()!;
+      expect(r.by).toBe(match!.turn);
+      vi.advanceTimersByTime(r.rest + 10);
+      return r.match;
+    };
+
+    it('다 모이면 시작하고, 샷은 모두에게 같게 보내며, 자세에는 누구 것인지 적는다', () => {
+      const all = party(3);
+      expect(all.map(c => c.state().you)).toEqual([0, 1, 2]);
+      expect(all[2].state()).toMatchObject({ phase: 'aim', host: 0, tally: null });
+      miss(all);
+      expect(all[1].result()).toEqual(all[2].result());
+      expect(all[0].result()!.match).toMatchObject({ turn: 1, ball: 1 });
+      const m = miss(all);
+      expect(m).toMatchObject({ turn: 2, ball: 0 });
+      all[2].send({ type: 'pose', pose: POSE });
+      for (const c of all.slice(0, 2)) expect(c.last('pose')).toMatchObject({ by: 2, pose: POSE });
+      expect(all[2].last('pose')).toBeUndefined();
+    });
+    it('방장은 두 명부터 먼저 시작할 수 있고, 방장이 나가면 다음 사람이 맡는다', () => {
+      const [a, b, c] = party(4, false, 3);
+      expect(a.state().phase).toBe('waiting');
+      b.send({ type: 'start' });
+      expect(a.state().phase).toBe('waiting');
+      a.send({ type: 'leave' });
+      expect(a.last('closed')).toBeDefined();
+      expect(b.state()).toMatchObject({ you: 0, host: 0, seats: [{ nick: '영희' }, { nick: '철수' }] });
+      b.send({ type: 'start' });
+      expect(c.state()).toMatchObject({ phase: 'aim', you: 1 });
+      // 둘이 되면 후구가 있는 1:1 경기다
+      expect(c.state().tally).toEqual({ wins: 0, losses: 0, draws: 0 });
+    });
+    it('팀전은 방장이 짝을 바꾸고 시작하며, 세 번이면 처음 짝으로 돌아온다', () => {
+      const all = party(4, true), [a] = all;
+      expect(a.state().phase).toBe('waiting');
+      const mates = () => a.state().seats.filter((_, i) => i % 2 === 0).map(s => s.nick).join();
+      const seen = [mates()];
+      for (let i = 0; i < 3; i++) { all[1].send({ type: 'teams' }); a.send({ type: 'teams' }); seen.push(mates()); }
+      expect(seen).toEqual(['민수,철수', '민수,지우', '민수,영희', '민수,철수']);
+      a.send({ type: 'start' });
+      expect(all[3].state()).toMatchObject({ phase: 'aim', match: { sides: [{ target: 6 }, { target: 6 }] } });
+      a.send({ type: 'resign' });
+      expect(turn(a)).toBe('철수0');
+      all[2].send({ type: 'resign' });
+      expect(a.state()).toMatchObject({ phase: 'over', ending: 'resign', match: { winner: 1 } });
+    });
+    it('팀전이 끝나고 모두 다시 하면 팀은 그대로이고 상대 팀부터 친다', () => {
+      const all = party(4, true);
+      all[0].send({ type: 'start' });
+      all[0].send({ type: 'resign' }); all[2].send({ type: 'resign' });
+      for (const c of all) c.send({ type: 'rematch' });
+      expect(all[0].state().phase).toBe('aim');
+      expect(names(all[0])).toBe('영희,철수,지우,민수');
+    });
+    it('기권하면 그 사람만 빠지고, 남아서 구경하고 이야기할 수 있다', () => {
+      const all = party(3), [a, b, c] = all;
+      b.send({ type: 'resign' });
+      expect(a.state()).toMatchObject({ phase: 'aim', match: { turn: 0, winner: null, players: [{}, { gone: true }, {}] } });
+      miss(all);
+      expect(b.result()!.match).toMatchObject({ turn: 2, ball: 1 });
+      b.send({ type: 'chat', text: '힘내요' });
+      expect(c.last('chat').line.nick).toBe('영희');
+      c.send({ type: 'resign' });
+      expect(b.state()).toMatchObject({ phase: 'over', match: { winner: 0 } });
+      for (const p of all) p.send({ type: 'rematch' });
+      expect(names(a)).toBe('영희,철수,민수');
+    });
+    it('구르는 중에 치던 다음 사람이 나가면 멈춘 뒤에 차례를 넘긴다', () => {
+      const all = party(3), [a, b, c] = all;
+      a.send({ type: 'shot', shot: aim(a.state(), 0, Math.PI, 0.3) });
+      const states = c.got.filter(m => m.type === 'state').length;
+      b.send({ type: 'leave' });
+      expect(c.got.filter(m => m.type === 'state').length).toBe(states);
+      expect(c.last('presence').connected).toEqual([true, false, true]);
+      vi.advanceTimersByTime(a.result()!.rest + 10);
+      expect(c.state()).toMatchObject({ note: 'quit', phase: 'aim', clock: 40_000, seats: [{}, { left: true }, {}] });
+      expect(turn(c)).toBe('철수0');
+      expect(b.last('closed')).toBeDefined();
+      // 나간 사람은 새 방을 만들 수 있다
+      b.send({ type: 'create', options: OPTIONS, target: 5, height: 170 });
+      expect(b.state().phase).toBe('waiting');
+    });
+    it('끊긴 사람의 차례에만 시간이 멈추고, 한도가 지나면 그 사람만 빠진다', () => {
+      const all = party(3), [a, b, c] = all;
+      b.drop();
+      expect(a.last('presence').paused).toBe(false);
+      a.send({ type: 'shot', shot: aim(a.state(), 0, Math.PI, 0.3) });
+      vi.advanceTimersByTime(a.result()!.rest + 10);
+      expect(a.last('presence')).toMatchObject({ paused: true, clock: 40_000 });
+      vi.advanceTimersByTime(AWAY_LIMIT);
+      expect(c.state()).toMatchObject({ paused: false, match: { turn: 2, winner: null }, seats: [{}, { left: true }, {}] });
+      const again = back(b);
+      expect(again.last('closed')).toBeDefined();
+      expect(again.last('state')).toBeUndefined();
+    });
+    it('세러머니는 치지 않은 사람 가운데 먼저 누른 한 명만 한다', () => {
+      const all = party(3), [a, b, c] = all;
+      miss(all);
+      a.send({ type: 'taunt' });
+      expect(b.last('taunt')).toBeUndefined();
+      c.send({ type: 'taunt' }); b.send({ type: 'taunt' });
+      for (const p of all) expect(p.got.filter(m => m.type === 'taunt')).toEqual([{ type: 'taunt', by: 2 }]);
+    });
+    it('셋이 한 경기는 따로 세고 1:1 전적은 그대로다', () => {
+      const all = party(3), [a, b, c] = all;
+      miss(all);
+      b.send({ type: 'resign' }); c.send({ type: 'resign' });
+      a.send({ type: 'profile', kind: 'three' }); b.send({ type: 'profile', kind: 'three' });
+      expect(a.last('profile').profile).toMatchObject({ totals: { wins: 0, losses: 0 }, recent: [], rivals: [], party: { games: 1, wins: 1, recent: [{ rank: 1, team: false, players: [{ nick: '민수', rank: 1, target: 3 }, { nick: '영희', rank: 2 }, { nick: '철수', rank: 2 }] }] } });
+      expect(b.last('profile').profile.party).toMatchObject({ games: 1, wins: 0 });
+    });
+    it('인원과 팀이 맞지 않는 방은 만들 수 없고, 옛 화면에는 새로고침하라고 알린다', () => {
+      for (const bad of [{ size: 1 }, { size: 5 }, { size: 3, team: true }, { size: 2.5 }]) expect(parseClient(JSON.stringify({ type: 'create', options: { ...OPTIONS, ...bad }, target: 3, height: 170 })), JSON.stringify(bad)).toBeNull();
+      const old = client(hub);
+      old.send({ type: 'register', nick: '옛화면' });
+      expect(old.last('denied').message).toContain('새로고침');
+      expect(old.last('welcome')).toBeUndefined();
+    });
   });
   it('시간 제한이 없으면 저절로 넘어가지 않는다', () => {
     const { a } = game({ ...OPTIONS, seconds: 0 });
@@ -371,7 +507,7 @@ describe('온라인 경기', () => {
       const me: ReturnType<typeof client> = turn === 0 ? a : b;
       me.send({ type: 'shot', shot: { dirX: dir.x, dirY: dir.y, side: 0, top: 0.2, speed: 3, lift: Math.sin(minCueLift(SETUPS.four.table, balls, turn, dir, 0, 0.2)) } });
       const r: ShotResult = me.result()!;
-      balls = r.balls; turn = r.match.turn;
+      balls = r.balls; turn = r.match.ball;
       vi.advanceTimersByTime(r.rest + 10);
     }
     const end = a.state();
@@ -392,7 +528,7 @@ it('실제 서버에 접속해 닉네임을 만들고, 다른 사이트의 접�
   try {
     const ws = new WebSocket(url);
     await new Promise((ok, fail) => { ws.once('open', ok); ws.once('error', fail); });
-    ws.send(JSON.stringify({ type: 'register', nick: '민수' }));
+    ws.send(JSON.stringify({ type: 'register', nick: '민수', v: VERSION }));
     const [data] = await new Promise<[Buffer]>(ok => ws.once('message', (...a) => ok(a as unknown as [Buffer])));
     expect(JSON.parse(String(data))).toMatchObject({ type: 'welcome', nick: '민수' });
     const other = new WebSocket(url, { origin: 'https://evil.example' });
