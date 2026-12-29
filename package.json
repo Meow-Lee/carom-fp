@@ -17,6 +17,7 @@
     "typecheck": "tsc --noEmit && tsc --noEmit -p worker",
     "test": "vite build && vitest run",
     "check:cloud": "node --disable-warning=ExperimentalWarning scripts/check-cloud.ts",
+    "check:live": "node --disable-warning=ExperimentalWarning scripts/check-live.ts",
     "check:online": "node --disable-warning=ExperimentalWarning scripts/check-online.ts",
     "check:extras": "node --disable-warning=ExperimentalWarning scripts/check-extras.ts",
     "check:records": "node --disable-warning=ExperimentalWarning scripts/check-records.ts",

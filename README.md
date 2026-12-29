@@ -39,6 +39,7 @@ npm run check:party    # 마시기, 세러머니, 난입이 온라인 상대 화
 
 - 화면 파일은 Cloudflare가 `dist`에서 바로 주고, `/ws`만 `worker/index.ts`로 온다. 방과 전적은 Durable Object 하나가 맡는다. 게임 규칙과 방은 Node 서버와 같은 `server/` 코드를 쓰고, 접속부와 DB 연결만 다르다(`server/app.ts`와 `worker/index.ts`, `server/db-node.ts`와 `worker/db.ts`).
 - 배포하면 진행 중인 경기가 끊긴다.
+- 배포한 뒤에는 `npm run check:live -- https://주소`로 샷의 결과, 응답 시간, 전적을 확인하고, `npm run check:online -- https://주소`로 두 브라우저의 대결을 확인한다. 실제 DB에 `점검봇1`, `점검봇2`를 만들어 두고 다시 쓴다(복구 코드는 `data/live-check.json`).
 - 처음 한 번 저장소에 비밀 값 두 개를 넣어야 한다. 값은 명령을 실행하면 물어본다.
   ```
   gh secret set CLOUDFLARE_API_TOKEN     # Cloudflare에서 "Edit Cloudflare Workers" 권한으로 만든 토큰
