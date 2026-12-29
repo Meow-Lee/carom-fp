@@ -8,6 +8,7 @@ import { BENCH, TABLE_EDGE, TABLE_HEIGHT } from './player.ts';
 import type { Block } from './player.ts';
 import { blow, cheer, clap, frame, laugh, sit } from './postures.ts';
 import { ease } from './shapes.ts';
+import { shade } from './textures.ts';
 
 export type Reaction = 'clap' | 'cheer' | 'laugh';
 export type CrowdSound = 'step' | 'blow' | 'laugh';
@@ -42,6 +43,7 @@ export class Crowd {
     this.members = SEATS.map(s => {
       const p = people.create(s.look, s.height, s.paint);
       p.mesh.castShadow = false;
+      p.group.add(shade(0.75, 0.75, 0, 0, 0.55));
       this.group.add(p.group);
       return p;
     });

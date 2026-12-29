@@ -10,10 +10,10 @@ import { remove, startCloud } from './cloud.ts';
 import { checklist, user, wait } from './user.ts';
 
 const args = process.argv.slice(2), cloud = args.includes('--cloud'), shots = args.find(a => !a.startsWith('--'));
-const { expect, finish } = checklist(cloud ? 75 : 50);
+const { expect, finish } = checklist(cloud ? 110 : 50);
 const data = mkdtempSync(join(tmpdir(), 'carom-online-'));
 
-const app = cloud ? await startCloud(data) : await startApp({ port: 0, host: '127.0.0.1', dev: true, db: ':memory:' });
+let app = cloud ? await startCloud(data) : await startApp({ port: 0, host: '127.0.0.1', dev: true, db: ':memory:' });
 await withBrowser('chrome', '1280,900', host => withBrowser('edge', '1280,900', async guest => {
   const a = user(host, shots), b = user(guest, shots);
   await host.send('Page.navigate', { url: app.url });
@@ -71,6 +71,19 @@ await withBrowser('chrome', '1280,900', host => withBrowser('edge', '1280,900', 
   await a.sees('민수 승리'); await b.sees('민수 승리');
   await a.capture('result');
   expect((await a.text()).includes('기권으로'), `기권: ${await a.text()}`);
+  // 새로 배포하면 서버가 다시 켜진다. 개발 모드에서는 Vite가 화면을 새로 고치므로 배포용 화면에서만 본다
+  if (cloud) {
+    await host.run('document.exitPointerLock()');
+    await a.press('다시 대결 신청'); await b.press('다시 대결 받아들이기');
+    await a.press('경기장으로');
+    await a.sees('영희 님이 칠 차례');
+    await app.close();
+    await a.sees('연결이 끊겼습니다');
+    app = await startCloud(data, Number(new URL(app.url).port));
+    await a.sees('하던 경기가 사라졌습니다', 20); await b.sees('하던 경기가 사라졌습니다', 20);
+    expect((await a.text()).includes('방 만들기') && !(await a.text()).includes('칠 차례'), `서버가 다시 켜지면 메뉴로 돌아온다: ${await a.text()}`);
+    await a.capture('restarted');
+  }
   for (const [name, p] of [['방장', host], ['손님', guest]] as const) { expect(p.errors.length === 0, `${name} 화면 오류 없음`); for (const e of p.errors) console.error(e); }
 }));
 await app.close();

@@ -27,7 +27,8 @@ export function Menu({ game, net, view }: { game: Game; net: Net; view: View }) 
   return (
     <div className="menu">
       <h1>1인칭 당구</h1>
-      {view.software && <SlowNotice />}
+      {TOUCH_ONLY && <TouchNotice />}
+      {view.software && !TOUCH_ONLY && <SlowNotice />}
       {settings.mode === 'online' ? <Online game={game} net={net} view={view} enter={() => void start()} /> : (
       <form onSubmit={e => { e.preventDefault(); submit(); }}>
       {match ? (
@@ -58,6 +59,18 @@ export function Menu({ game, net, view }: { game: Game; net: Net; view: View }) 
         <dt>G · Z · R</dt><dd>연습: 조준선 · 되돌리기 · 처음 배치</dd>
         <dt>Esc</dt><dd>메뉴</dd>
       </dl>
+    </div>
+  );
+}
+
+/** 휴대폰과 태블릿에는 마우스를 붙잡는 기능이 없어 공을 칠 수 없다 */
+const TOUCH_ONLY = matchMedia('(pointer: coarse)').matches;
+
+function TouchNotice() {
+  return (
+    <div className="notice" role="note">
+      <b>PC의 마우스와 키보드가 필요합니다</b>
+      휴대폰이나 태블릿에서는 공을 칠 수 없습니다. 이 주소를 PC의 Chrome이나 Edge에서 열어 주세요.
     </div>
   );
 }

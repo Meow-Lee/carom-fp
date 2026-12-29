@@ -352,7 +352,8 @@ export class Game {
 
   /** 서버의 상태로 통째로 맞춘다: 시작, 재접속, 시간 초과, 거절된 샷, 경기 끝 */
   private roomState(s: RoomState | null): void {
-    if (!s) { if (this.online) this.quit(); return; }
+    // 하던 경기가 없어졌으면 메뉴로 나와야 까닭을 볼 수 있다
+    if (!s) { if (this.online) { this.quit(); document.exitPointerLock(); } return; }
     const rival = s.seats[1 - s.you];
     if (!s.match || !rival || !this.net) return; // 아직 상대를 기다리는 중
     if (this.online?.you !== s.you) {

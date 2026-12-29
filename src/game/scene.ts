@@ -17,6 +17,7 @@ import { buildDrink, DrinkView } from './drink.ts';
 import type { Pose } from './player.ts';
 import type { BallView } from './playback.ts';
 import { isSoftware } from './quality.ts';
+import { ballTexture, clothTexture, diamondChart, floorTexture, paint, panelTexture, poster, SCONCE, shade, wallTexture, woodTexture } from './textures.ts';
 import type { Quality } from './quality.ts';
 
 const COLORS: Record<BallColor, [string, string]> = { white: ['#f3efe2', '#c3322c'], yellow: ['#f2c21b', '#c3322c'], red: ['#c8201c', '#f3efe2'] };
@@ -276,8 +277,8 @@ function box(w: number, h: number, d: number, material: THREE.Material, x: numbe
 
 function buildTable(table: Table): THREE.Group {
   const g = new THREE.Group();
-  const cloth = new THREE.MeshLambertMaterial({ color: '#15598f' });
-  const wood = new THREE.MeshStandardMaterial({ color: '#3c2114', roughness: 0.35 });
+  const cloth = new THREE.MeshLambertMaterial({ color: '#15598f', map: clothTexture() });
+  const wood = new THREE.MeshStandardMaterial({ color: '#8a5a3c', map: woodTexture(), roughness: 0.32 });
   const L = table.length, W = table.width, H = TABLE_HEIGHT;
   const outerL = L + 2 * TABLE_EDGE, outerW = W + 2 * TABLE_EDGE, frame = TABLE_EDGE - CUSHION_WIDTH;
 
@@ -312,9 +313,17 @@ function buildTable(table: Table): THREE.Group {
     for (let i = 1; i < 4; i++) mark(s * (L / 2 + 0.09), (i / 4 - 0.5) * W);
   }
 
+  // 테이블이 바닥에 드리우는 넓고 옅은 그늘
+  g.add(shade(outerL + 0.9, outerW + 0.9, 0, 0, 0.75));
+
   // 조명: 테이블 위 등 하나와 그림자를 만드는 빛 둘
-  const shade = new THREE.MeshStandardMaterial({ color: '#16181a', roughness: 0.6 });
-  g.add(box(L * 0.8, 0.06, 0.4, shade, 0, LAMP_HEIGHT + 0.035, 0));
+  const lamp = new THREE.MeshStandardMaterial({ color: '#16181a', roughness: 0.6 });
+  g.add(box(L * 0.8, 0.06, 0.4, lamp, 0, LAMP_HEIGHT + 0.035, 0));
+  for (const s of [-1, 1]) {
+    const cord = box(0.012, ROOM.height - LAMP_HEIGHT - 0.06, 0.012, lamp, s * L * 0.32, (ROOM.height + LAMP_HEIGHT + 0.06) / 2, 0);
+    cord.castShadow = false;
+    g.add(cord);
+  }
   const glow = new THREE.Mesh(new THREE.PlaneGeometry(L * 0.76, 0.34), new THREE.MeshBasicMaterial({ color: '#fff6df' }));
   glow.rotation.x = Math.PI / 2;
   glow.position.y = LAMP_HEIGHT;
@@ -345,25 +354,75 @@ function buildRoom(): THREE.Group {
     g.add(m);
   };
   const floor = new THREE.MeshLambertMaterial({ map: floorTexture() });
-  const wall = new THREE.MeshLambertMaterial({ color: '#4b5a52' });
+  // 벽등이 비춘 자리가 밝은 벽. 긴 벽에는 셋, 짧은 벽에는 둘
+  const lit = (lamps: number) => new THREE.MeshLambertMaterial({ map: wallTexture(lamps) });
+  const long = lit(3), short = lit(2);
   const ceiling = new THREE.MeshLambertMaterial({ color: '#2b2d2f' });
   plane(L, W, floor, 0, 0, 0, -Math.PI / 2, 0);
   plane(L, W, ceiling, 0, H, 0, Math.PI / 2, 0);
-  plane(L, H, wall, 0, H / 2, -W / 2, 0, 0);
-  plane(L, H, wall, 0, H / 2, W / 2, 0, Math.PI);
-  plane(W, H, wall, -L / 2, H / 2, 0, 0, Math.PI / 2);
-  plane(W, H, wall, L / 2, H / 2, 0, 0, -Math.PI / 2);
+  plane(L, H, long, 0, H / 2, -W / 2, 0, 0);
+  plane(L, H, long, 0, H / 2, W / 2, 0, Math.PI);
+  plane(W, H, short, -L / 2, H / 2, 0, 0, Math.PI / 2);
+  plane(W, H, short, L / 2, H / 2, 0, 0, -Math.PI / 2);
 
-  const trim = new THREE.MeshLambertMaterial({ color: '#5a3a28' });
+  const trim = new THREE.MeshLambertMaterial({ color: '#5a3a28', map: panelTexture() });
+  const cap = new THREE.MeshLambertMaterial({ color: '#4a2d1e' });
   for (const s of [-1, 1]) {
     g.add(box(L, 0.9, 0.03, trim, 0, 0.45, s * (W / 2 - 0.015)));
     g.add(box(0.03, 0.9, W, trim, s * (L / 2 - 0.015), 0.45, 0));
+    for (const y of [0.05, 0.91]) g.add(box(L, y < 0.5 ? 0.1 : 0.035, 0.05, cap, 0, y, s * (W / 2 - 0.025)), box(0.05, y < 0.5 ? 0.1 : 0.035, W, cap, s * (L / 2 - 0.025), y, 0));
   }
   // 벽 쪽 긴 의자
   const seat = new THREE.MeshStandardMaterial({ color: '#6d2a22', roughness: 0.6 });
   g.add(box(BENCH.w, 0.1, BENCH.d, seat, BENCH.x, BENCH.h - 0.05, -BENCH.y), box(BENCH.w - 0.1, BENCH.h - 0.1, BENCH.d - 0.14, trim, BENCH.x, (BENCH.h - 0.1) / 2, -BENCH.y - 0.05));
   g.add(new THREE.HemisphereLight('#dfe8f0', '#3a2a1c', 1.3));
+  g.add(shade(BENCH.w + 0.4, BENCH.d + 0.5, BENCH.x, BENCH.y, 0.6));
+  furnish(g);
   return g;
+}
+
+/** 벽등, 액자, 큐 거치대. 움직이지 않으므로 그림자를 만들지 않는다. */
+function furnish(g: THREE.Group): void {
+  const { length: L, width: W } = ROOM, all = new THREE.Group();
+  const brass = new THREE.MeshStandardMaterial({ color: '#a8803a', roughness: 0.35, metalness: 0.6 });
+  const bulb = new THREE.MeshBasicMaterial({ color: '#ffe3b0' });
+  /** 벽에 붙는 물건. u는 벽을 따라간 거리이고, 물건은 +z를 본다. */
+  const hang = (wall: 0 | 1 | 2 | 3, u: number, y: number, ...parts: THREE.Object3D[]) => {
+    const spot = new THREE.Group(), away = 0.012;
+    spot.add(...parts);
+    spot.rotation.y = [0, Math.PI, Math.PI / 2, -Math.PI / 2][wall];
+    spot.position.set(...([[u, y, -W / 2 + away], [u, y, W / 2 - away], [-L / 2 + away, y, u], [L / 2 - away, y, u]] as const)[wall]);
+    all.add(spot);
+  };
+  const sconce = () => {
+    const glass = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.04, 0.16, 16), bulb);
+    glass.position.set(0, 0.05, 0.09);
+    return [box(0.07, 0.16, 0.02, brass, 0, 0, 0), box(0.02, 0.02, 0.09, brass, 0, -0.04, 0.045), glass];
+  };
+  for (const wall of [0, 1] as const) for (const u of [-1, 0, 1]) hang(wall, u * L / 3, SCONCE, ...sconce());
+  for (const wall of [2, 3] as const) for (const u of [-1, 1]) hang(wall, u * W / 4, SCONCE, ...sconce());
+
+  const frame = new THREE.MeshLambertMaterial({ color: '#2a1a10' });
+  const picture = (w: number, h: number, draw: (c: CanvasRenderingContext2D) => void) => {
+    const art = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshLambertMaterial({ map: paint(512, Math.round(512 * h / w), draw) }));
+    art.position.z = 0.022;
+    return [box(w + 0.07, h + 0.07, 0.02, frame, 0, 0, 0.01), art];
+  };
+  hang(0, -L / 6, 1.6, ...picture(0.95, 0.6, diamondChart));
+  hang(0, L / 6, 1.6, ...picture(0.6, 0.8, c => poster(c, '3', '쿠션', '#8f2b22')));
+  hang(2, 0, 1.6, ...picture(0.6, 0.8, c => poster(c, '4', '구', '#1f5a46')));
+
+  // 큐 거치대
+  const cues: THREE.Object3D[] = [box(0.8, 0.09, 0.05, frame, 0, 0.42, 0.025), box(0.8, 0.07, 0.12, frame, 0, -0.62, 0.06)];
+  for (let i = 0; i < 5; i++) {
+    const cue = buildCue();
+    cue.position.set((i - 2) * 0.15, 0.8, 0.06);
+    cue.rotation.x = Math.PI;
+    cues.push(cue);
+  }
+  hang(3, 0.1, 1.24, ...cues);
+  all.traverse(o => { o.castShadow = false; });
+  g.add(all);
 }
 
 /** 유리문 안에 음료가 보이는 냉장고. 문은 테이블 쪽(+z)을 본다. */
@@ -419,37 +478,4 @@ function buildCue(): THREE.Group {
   part(0.72, 1.38, '#3a1710', 0.3);
   part(1.38, CUE_LENGTH, '#111111', 0.8);
   return g;
-}
-
-function paint(w: number, h: number, draw: (c: CanvasRenderingContext2D) => void): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = w; canvas.height = h;
-  draw(canvas.getContext('2d')!);
-  const t = new THREE.CanvasTexture(canvas);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 8;
-  return t;
-}
-
-/** 회전이 눈에 보이도록 점 여섯 개를 찍은 공 */
-function ballTexture(base: string, dot: string): THREE.CanvasTexture {
-  return paint(1024, 512, c => {
-    c.fillStyle = base; c.fillRect(0, 0, 1024, 512);
-    c.fillStyle = dot;
-    for (let i = 0; i < 4; i++) { c.beginPath(); c.arc(128 + i * 256, 256, 36, 0, Math.PI * 2); c.fill(); }
-    c.fillRect(0, 0, 1024, 36); c.fillRect(0, 476, 1024, 36);
-  });
-}
-
-function floorTexture(): THREE.CanvasTexture {
-  const t = paint(1024, 1024, c => {
-    for (let row = 0; row < 8; row++) for (let i = -1; i < 3; i++) {
-      const shade = (row * 7 + i * 13 + 20) % 5;
-      c.fillStyle = `hsl(26 32% ${22 + shade * 1.6}%)`;
-      c.fillRect(i * 512 + (row % 3) * 170, row * 128, 510, 126);
-    }
-  });
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.repeat.set(5, 4);
-  return t;
 }
