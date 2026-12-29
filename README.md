@@ -56,12 +56,12 @@ PC의 Chrome이나 Edge, 마우스와 키보드가 필요합니다. 휴대폰에
 ## 어떻게 돌아가나
 
 ```mermaid
-flowchart LR
-  A["내 브라우저<br/>3D 화면과 조작"] <-->|WebSocket| S["서버 (Cloudflare Workers)<br/>물리 계산, 판정, 방 관리"]
-  B["친구의 브라우저"] <-->|WebSocket| S
+flowchart TB
+  P["GitHub Pages<br/>화면 파일"] -.-> A["내 브라우저<br/>3D 화면과 조작"]
+  P -.-> B["친구의 브라우저"]
+  A <-->|WebSocket| S["서버 (Cloudflare Workers)<br/>물리 계산, 판정, 방 관리"]
+  B <-->|WebSocket| S
   S --- D[("SQLite<br/>닉네임과 전적")]
-  P["GitHub Pages<br/>화면 파일"] -.-> A
-  P -.-> B
 ```
 
 온라인에서 브라우저는 "어느 방향으로, 얼마나 세게 쳤는지"만 보냅니다. 공이 어디로 가고 몇 점인지는 서버가 정하므로 브라우저를 고쳐 점수나 공 위치를 바꿀 수 없고, 두 화면의 결과도 같습니다. 화면과 서버 모두 무료 플랜으로 운영합니다.

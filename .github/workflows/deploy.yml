@@ -3,6 +3,8 @@ name: 검사와 배포
 on:
   push:
     branches: [main]
+    # 배포하면 진행 중인 경기가 끊기므로 문서만 고쳤을 때는 하지 않는다
+    paths-ignore: ['**.md', 'docs/**']
   pull_request:
   workflow_dispatch:
 
