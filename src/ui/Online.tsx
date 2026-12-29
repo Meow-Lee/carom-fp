@@ -10,7 +10,7 @@ import type { Invite, Net, NetView } from '../game/net.ts';
 import { HEIGHT } from '../game/player.ts';
 import { Book, signed } from './Book.tsx';
 import { Choice, NumberField } from './fields.tsx';
-import { Extras, FourRules, ModeChoice } from './Menu.tsx';
+import { FourRules, ModeChoice } from './Menu.tsx';
 import { Result, Scoreboard } from './Scoreboard.tsx';
 
 interface Props { game: Game; net: Net; view: View; enter: () => void }
@@ -96,7 +96,7 @@ function Me({ game, view, kind, min = TARGET_RANGE.min, fixed }: { game: Game; v
 
 function Create({ game, net, view, nick }: { game: Game; net: Net; view: View; nick: string }) {
   const { settings } = view, { kind, seconds, ranked, players } = settings;
-  const options: RoomOptions = ranked ? { kind, seconds: seconds || 40, ...RANKED_OPTIONS } : { kind, rules: settings.rules, seconds, fatigue: settings.fatigue, intruder: settings.intruder, ranked: false };
+  const options: RoomOptions = ranked ? { kind, seconds: seconds || 40, ...RANKED_OPTIONS } : { kind, rules: settings.rules, seconds, ranked: false };
   const min = ranked ? RANKED.minTarget : TARGET_RANGE.min;
   const [asking, setAsking] = useState(false);
   return (
@@ -104,11 +104,10 @@ function Create({ game, net, view, nick }: { game: Game; net: Net; view: View; n
       <p className="plain"><b>{nick}</b> 님으로 접속했습니다.</p>
       <Choice label="종목" value={kind} options={{ three: SETUPS.three.name, four: SETUPS.four.name }} onChange={k => game.change({ kind: k })} />
       <Choice label="경기 종류" value={ranked ? 'ranked' : 'free'} options={{ free: '자유 경기', ranked: '공식 경기' }} onChange={v => game.change({ ranked: v === 'ranked' })} />
-      {ranked && <small>순위에 반영됩니다. 둘의 목표 점수가 같고, 피로도와 난입은 없습니다.{kind === 'four' && ' 마지막은 3쿠션으로 끝냅니다.'}</small>}
+      {ranked && <small>순위에 반영됩니다. 둘의 목표 점수가 같고, 구경꾼이 난입하지 않습니다.{kind === 'four' && ' 마지막은 3쿠션으로 끝냅니다.'}</small>}
       <Me game={game} view={view} kind={kind} min={min} />
       <Choice label="샷 제한 시간" value={String(options.seconds)} options={Object.fromEntries(SHOT_SECONDS.filter(s => s || !ranked).map(s => [String(s), s ? `${s}초` : '없음']))} onChange={s => game.change({ seconds: Number(s) })} />
       {!ranked && kind === 'four' && <FourRules rules={settings.rules} change={p => game.change(p)} />}
-      {!ranked && <Extras settings={settings} change={p => game.change(p)} />}
       <button type="submit">방 만들기</button>
       {asking
         ? <span className="row"><small>예전 복구 코드는 바로 쓸 수 없게 됩니다.</small><button type="button" className="plain" onClick={() => net.send({ type: 'reissue' })}>새로 받기</button></span>
@@ -121,8 +120,6 @@ function describe(o: RoomOptions): string {
   return [
     ...(o.ranked ? ['공식 경기'] : []), SETUPS[o.kind].name, o.seconds ? `샷 제한 ${o.seconds}초` : '시간 제한 없음',
     ...(o.kind === 'four' ? [o.rules.finish ? '마지막은 3쿠션' : '3쿠션 마무리 없음', ...(o.rules.missPenalty ? ['아무 공도 못 맞히면 감점'] : [])] : []),
-    ...(o.fatigue ? ['피로도와 음료'] : []),
-    ...(o.intruder === 'off' ? [] : [`구경꾼 난입 ${o.intruder === 'rare' ? '가끔' : '자주'}`]),
   ].join(' · ');
 }
 

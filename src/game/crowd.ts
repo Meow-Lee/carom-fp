@@ -33,7 +33,6 @@ interface Raid { who: number; gust: Gust; clock: number; path: Point[]; length: 
 export class Crowd {
   readonly group = new THREE.Group();
   private members: Person[] = [];
-  private seen = true;
   private raid: Raid | null = null;
   private mood: { kind: Reaction; from: number; until: number } | null = null;
   private time = 0;
@@ -47,13 +46,6 @@ export class Crowd {
       this.group.add(p.group);
       return p;
     });
-    this.show(this.seen);
-  }
-
-  /** 숨겨도 난입한 사람은 그동안 보인다. */
-  show(on: boolean): void {
-    this.seen = on;
-    this.members.forEach((m, i) => { m.group.visible = on || this.raid?.who === i; });
   }
 
   react(kind: Reaction, seconds = 2.4): void { this.mood = { kind, from: this.time, until: this.time + seconds }; }
@@ -65,11 +57,10 @@ export class Crowd {
     const routes = SEATS.map(s => route(s, spot, table)), lengths = routes.map(measure), who = lengths.indexOf(Math.min(...lengths));
     const start = Math.max(elapsed, gust.t - LEAN - lengths[who] / SPEED);
     this.raid = { who, gust, clock: elapsed, path: routes[who], length: lengths[who], start, back: gust.t + GUST.time + LINGER, spot, steps: 0, blown: false };
-    this.show(this.seen);
   }
 
   /** 난입을 그만둔다(되돌리기, 새 경기). */
-  clear(): void { this.raid = null; this.mood = null; this.show(this.seen); }
+  clear(): void { this.raid = null; this.mood = null; }
 
   /** 지금 부는 중인지 */
   get blowing(): boolean { const r = this.raid; return r !== null && r.clock >= r.gust.t - LEAN && r.clock < r.back + 0.8; }
@@ -80,7 +71,6 @@ export class Crowd {
     this.sounds = [];
     if (this.mood && this.time > this.mood.until) this.mood = null;
     this.members.forEach((m, i) => {
-      if (!m.group.visible) return;
       if (this.raid?.who === i) this.charge(m, this.raid, dt); else this.watch(m, SEATS[i], i, dt, ball);
       // 카메라와 겹치면 머리 안쪽이 화면을 덮는다
       m.mesh.visible = Math.hypot(m.group.position.x - eye.x, m.group.position.z - eye.z) > 0.4;
@@ -108,7 +98,7 @@ export class Crowd {
     r.clock += dt;
     const arrive = r.gust.t - LEAN, pace = r.length / Math.max(0.3, arrive - r.start), aim = Math.atan2(r.gust.dirY, r.gust.dirX);
     const running = r.clock < arrive ? (r.clock - r.start) * pace : r.clock > r.back ? r.length - (r.clock - r.back) * SPEED : r.length;
-    if (r.clock > r.back && running <= 0) { this.raid = null; this.show(this.seen); return; }
+    if (r.clock > r.back && running <= 0) { this.raid = null; return; }
     const moving = r.clock > r.start && (r.clock < arrive || r.clock > r.back);
     const { at, yaw } = along(r.path, Math.max(0, running)), facing = moving ? yaw + (r.clock > r.back ? Math.PI : 0) : r.clock <= r.start ? yaw : aim;
     const now = m.group.rotation.y - Math.PI / 2, turned = now + Math.atan2(Math.sin(facing - now), Math.cos(facing - now)) * (1 - Math.exp(-dt * 14));

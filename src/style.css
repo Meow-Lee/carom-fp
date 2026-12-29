@@ -28,8 +28,6 @@ button, input { font: inherit; }
 .menu button.plain { background: #2a3036; font-weight: 400; }
 .menu button.plain:hover { background: #363e46; }
 .menu input:is([type=number], [type=text]) { padding: 4px 8px; background: #1d2226; color: inherit; border: 1px solid #46505a; border-radius: 4px; }
-.menu select { font: inherit; padding: 4px 8px; background: #1d2226; color: inherit; border: 1px solid #46505a; border-radius: 4px; }
-.menu .check { display: flex; gap: 6px; align-items: center; }
 .menu input[type=checkbox] { accent-color: #4a9a72; }
 .notice { padding: 12px; border-radius: 6px; background: #5a3512; font-size: 14px; }
 .notice b:first-child { display: block; }
@@ -50,9 +48,9 @@ i.yellow { background: #f2c21b; }
 .dot { position: absolute; left: 50%; top: 50%; width: 5px; height: 5px; margin: -2.5px; border-radius: 50%; background: #fffc; }
 .hint { position: absolute; left: 0; right: 0; bottom: 32px; margin: 0; text-align: center; font-size: 17px; white-space: pre-wrap; }
 .corner { position: absolute; right: 24px; bottom: 24px; display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }
-.body { position: absolute; left: 24px; bottom: 24px; display: flex; flex-direction: column; gap: 4px; }
-.body label { display: grid; grid-template-columns: 52px 130px; align-items: center; }
-.body .rival { font-size: 13px; opacity: 0.8; }
+.chalk { display: flex; flex-direction: column; align-items: flex-end; }
+.chalk meter { width: 90px; vertical-align: middle; margin-left: 6px; }
+.chalk.low small { color: #ffb08a; font-weight: 600; }
 .speed { display: flex; flex-direction: column; align-items: flex-end; }
 .speed meter { width: 130px; }
 .spin { margin: 0; width: 130px; text-align: center; }

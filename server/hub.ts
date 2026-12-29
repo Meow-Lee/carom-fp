@@ -134,7 +134,8 @@ export class Hub {
       case 'resign': return room?.resign(player.id);
       case 'rematch': return room?.rematch(player.id);
       case 'shot': return room?.shot(player.id, msg.shot);
-      case 'drink': return room?.drink(player.id, msg.kind, msg.blur);
+      case 'drink': return room?.drink(player.id);
+      case 'chalk': return room?.chalk(player.id);
       case 'taunt': return room?.taunt(player.id);
       case 'pose': return room?.pose(player.id, msg.pose);
     }

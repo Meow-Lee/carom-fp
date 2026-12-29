@@ -19,7 +19,7 @@ const shot = (angle: number, speed = 3): Shot => {
 };
 const cases = Array.from({ length: 24 }, (_, i) => {
   const s = shot(i * 0.83 + 0.2, 2 + i % 3), base = simulate(T, BALLS, 0, s);
-  return { s, base, gust: planGust('often', 9, T, base, 0, s, always(i + 1)) };
+  return { s, base, gust: planGust(9, T, base, 0, s, always(i + 1)) };
 });
 
 describe('바람', () => {
@@ -70,15 +70,13 @@ describe('난입', () => {
   });
   it('치는 사람 쪽 가장자리로는 오지 않는다', () => {
     const s = shot(0, 4), base = simulate(T, BALLS, 0, s); // +x로 치면 사람은 -x 쪽에 있다
-    for (let i = 1; i < 60; i++) { const g = planGust('often', 9, T, base, 0, s, always(i)); if (g) expect(g.x).not.toBe(-T.length / 2); }
+    for (let i = 1; i < 60; i++) { const g = planGust(9, T, base, 0, s, always(i)); if (g) expect(g.x).not.toBe(-T.length / 2); }
   });
-  it('짧은 샷에는 나오지 않는다', () => { const s = shot(1, 0.12), base = simulate(T, BALLS, 0, s); expect(base.duration).toBeLessThan(3.5); expect(planGust('often', 9, T, base, 0, s, always(1))).toBeNull(); });
-  it('정한 확률로 나오고, 껐거나 막 나왔으면 나오지 않는다', () => {
+  it('짧은 샷에는 나오지 않는다', () => { const s = shot(1, 0.12), base = simulate(T, BALLS, 0, s); expect(base.duration).toBeLessThan(3.5); expect(planGust(9, T, base, 0, s, always(1))).toBeNull(); });
+  it('정한 확률로 나오고, 막 나왔으면 나오지 않는다', () => {
     const { s, base } = cases.find(c => c.gust)!, r = random(77);
-    const share = (mode: 'off' | 'rare' | 'often', quiet: number, n = 3000) => { let c = 0; for (let i = 0; i < n; i++) if (planGust(mode, quiet, T, base, 0, s, r)) c++; return c / n; };
-    expect(Math.abs(share('often', QUIET_SHOTS) - CHANCE.often)).toBeLessThan(0.03);
-    expect(Math.abs(share('rare', QUIET_SHOTS) - CHANCE.rare)).toBeLessThan(0.02);
-    expect(share('off', 99, 200)).toBe(0);
-    expect(share('often', QUIET_SHOTS - 1, 200)).toBe(0);
+    const share = (quiet: number, n = 5000) => { let c = 0; for (let i = 0; i < n; i++) if (planGust(quiet, T, base, 0, s, r)) c++; return c / n; };
+    expect(Math.abs(share(QUIET_SHOTS) - CHANCE)).toBeLessThan(0.015);
+    expect(share(QUIET_SHOTS - 1, 200)).toBe(0);
   });
 });

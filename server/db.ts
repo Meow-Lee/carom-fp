@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS matches (
   finish INTEGER NOT NULL,
   miss_penalty INTEGER NOT NULL,
   seconds INTEGER NOT NULL,
-  fatigue INTEGER NOT NULL,
+  fatigue INTEGER NOT NULL, -- 예전에 있던 기능. 이제는 늘 0
   intruder TEXT NOT NULL,
   ranked INTEGER NOT NULL,
   ending TEXT NOT NULL,

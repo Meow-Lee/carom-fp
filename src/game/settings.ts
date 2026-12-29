@@ -1,6 +1,4 @@
 import type { MatchRules } from '../../shared/rules/match.ts';
-import { INTRUDERS } from '../../shared/intruder.ts';
-import type { IntruderMode } from '../../shared/intruder.ts';
 import { SHOT_SECONDS, TARGET_RANGE as TARGET } from '../../shared/protocol.ts';
 import type { GameKind } from '../../shared/setups.ts';
 import { clampHeight, HEIGHT } from './player.ts';
@@ -28,14 +26,6 @@ export interface Settings {
   stroke: number;
   volume: number;
   guide: boolean;
-  /** 구경꾼 난입 */
-  intruder: IntruderMode;
-  /** 구경꾼 보기 */
-  crowd: boolean;
-  /** 피로도와 음료 */
-  fatigue: boolean;
-  /** 취했을 때 흐려지는 정도 0~1. 낮추면 맥주의 회복량도 줄어든다. */
-  blur: number;
 }
 
 export const clampTarget = (v: number) => Math.round(Math.min(TARGET.max, Math.max(TARGET.min, v)));
@@ -68,10 +58,6 @@ export function loadSettings(): Settings {
     stroke: num(s.stroke, 0.2, 3, 1),
     volume: num(s.volume, 0, 1, 0.7),
     guide: s.guide === true,
-    intruder: INTRUDERS.find(i => i === s.intruder) ?? 'rare',
-    crowd: s.crowd !== false,
-    fatigue: s.fatigue === true,
-    blur: num(s.blur, 0, 1, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0.3 : 1),
   };
 }
 

@@ -8,14 +8,13 @@ import { cleanNick, Players } from '../server/players.ts';
 import { Records } from '../server/records.ts';
 import { AWAY_LIMIT } from '../server/room.ts';
 import { minCueLift } from '../shared/cue-lift.ts';
-import { tremor } from '../shared/fatigue.ts';
 import type { Shot } from '../shared/physics/cue.ts';
 import { simulate } from '../shared/physics/simulate.ts';
 import { CLOSE_REPLACED, parseClient, TAUNT } from '../shared/protocol.ts';
 import type { ClientMsg, RoomState, ServerMsg, ShotResult } from '../shared/protocol.ts';
 import { SETUPS } from '../shared/setups.ts';
 
-const OPTIONS = { kind: 'three', seconds: 40, fatigue: false, intruder: 'off', ranked: false, rules: { finish: true, missPenalty: false } } as const;
+const OPTIONS = { kind: 'three', seconds: 40, ranked: false, rules: { finish: true, missPenalty: false } } as const;
 const POSE = { x: 0, y: -1.5, z: 1.6, yaw: 0, pitch: 0, fx: 0, fy: -1.5, cue: null, act: null };
 
 /** 가짜 연결. 받은 메시지를 모아 둔다. */
@@ -204,55 +203,49 @@ describe('온라인 경기', () => {
     expect(again.state().you).toBe(0);
     expect(b.last('presence')?.connected ?? [true, true]).toEqual([true, true]);
   });
-  it('피로도를 켠 방에서는 서버가 피로도를 세고 다시 들어와도 남아 있다', () => {
-    const { a, b } = game({ ...OPTIONS, fatigue: true });
+  it('맥주와 초크를 서버가 세고 다시 들어와도 남아 있다. 재대결은 처음부터 센다', () => {
+    const { a, b } = game();
     a.send({ type: 'shot', shot: aim(a.state(), 0, 1.2, 7) });
-    expect(b.result()!.conditions).toEqual([{ fatigue: 10, drunk: 0, wait: 0 }, { fatigue: 0, drunk: 0, wait: 0 }]);
-    a.send({ type: 'drink', kind: 'beer', blur: 0 });
-    expect(b.last('condition').conditions[0]).toEqual({ fatigue: 0, drunk: 100, wait: 2 });
+    expect(b.result()!.conditions).toEqual([{ drunk: 0, wait: 0, worn: 1 }, { drunk: 0, wait: 0, worn: 0 }]);
+    a.send({ type: 'drink' });
+    expect(b.last('condition').conditions[0]).toEqual({ drunk: 100, wait: 2, worn: 1 });
     const count = b.got.length;
-    a.send({ type: 'drink', kind: 'soda', blur: 1 }); // 아직 두 번을 치지 않았다
-    a.send({ type: 'drink', kind: 'whisky', blur: 1 });
-    a.send({ type: 'drink', kind: 'soda', blur: 9 });
+    a.send({ type: 'drink' }); // 아직 두 번을 치지 않았다
     expect(b.got.length).toBe(count);
+    a.send({ type: 'chalk' });
+    expect(b.last('condition').conditions[0]).toEqual({ drunk: 100, wait: 2, worn: 0 });
     vi.advanceTimersByTime(30_000);
     a.drop();
-    expect(back(a).state().conditions[0]).toEqual({ fatigue: 0, drunk: 70, wait: 2 });
+    const again = back(a);
+    expect(again.state().conditions[0]).toEqual({ drunk: 70, wait: 2, worn: 0 });
+    again.send({ type: 'resign' });
+    again.send({ type: 'rematch' }); b.send({ type: 'rematch' });
+    expect(b.state().conditions).toEqual([{ drunk: 0, wait: 0, worn: 0 }, { drunk: 0, wait: 0, worn: 0 }]);
   });
-  it('피로도를 끈 방에서는 지치지 않고 마실 수도 없다. 재대결은 처음부터 센다', () => {
-    const off = game();
-    off.a.send({ type: 'shot', shot: aim(off.a.state(), 0, 1.2, 7) });
-    off.a.send({ type: 'drink', kind: 'beer', blur: 1 });
-    expect(off.a.result()!.conditions[0].fatigue).toBe(0);
-    expect(off.a.last('condition')).toBeUndefined();
-    const c = client(hub), d = client(hub);
-    c.send({ type: 'register', nick: '하나' }); d.send({ type: 'register', nick: '두리' });
-    c.send({ type: 'create', options: { ...OPTIONS, fatigue: true }, target: 5, height: 170 });
-    c.send({ type: 'drink', kind: 'beer', blur: 1 }); // 상대가 오기 전
-    expect(c.last('condition')).toBeUndefined();
-    d.send({ type: 'join', room: c.state().room, target: 5, height: 170 });
-    c.send({ type: 'shot', shot: aim(c.state(), 0, 1.2, 7) });
-    c.send({ type: 'resign' });
-    expect(c.state().conditions[0].fatigue).toBe(10);
-    c.send({ type: 'rematch' }); d.send({ type: 'rematch' });
-    expect(c.state().conditions.map(x => x.fatigue)).toEqual([0, 0]);
-  });
-  it('손이 가장 많이 떨리는 샷도 큐 각도를 맞췄으면 서버가 받는다', () => {
-    const { a, b } = game({ ...OPTIONS, fatigue: true, seconds: 0 }, 100);
-    let balls = a.state().balls, turn: 0 | 1 = 0;
-    for (let i = 0; i < 60; i++) {
-      const t = tremor(100, i * 1.7), angle = i * 2.4 + t.aim, dir = { x: Math.cos(angle), y: Math.sin(angle) }, side = 0.3 * Math.sin(i) + t.side, top = 0.3 * Math.cos(i) + t.top;
-      const me: ReturnType<typeof client> = turn === 0 ? a : b;
-      me.send({ type: 'shot', shot: { dirX: dir.x, dirY: dir.y, side, top, speed: 2, lift: Math.sin(minCueLift(SETUPS.three.table, balls, turn, dir, side, top)) } });
-      expect(me.state().note).toBeNull();
-      const r: ShotResult = me.result()!;
-      balls = r.balls; turn = r.match.turn;
-      vi.advanceTimersByTime(r.rest + 10);
-      if (a.state().phase === 'over') break;
-    }
+  it('초크칠을 거르면 미리 알려 준 난수대로 삑사리가 나고, 브라우저가 스스로 정할 수 없다', () => {
+    const { a, b } = game({ ...OPTIONS, seconds: 0 }, 100);
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0.1);
+    try {
+      let balls = a.state().balls, turn: 0 | 1 = 0;
+      const slipped: boolean[][] = [[], []];
+      for (let i = 0; i < 16; i++) {
+        const me: ReturnType<typeof client> = turn === 0 ? a : b, dir = { x: Math.cos(i), y: Math.sin(i) };
+        const shot = { dirX: dir.x, dirY: dir.y, side: 0.45, top: 0, speed: 0.5, lift: Math.sin(minCueLift(SETUPS.three.table, balls, turn, dir, 0.45, 0)) };
+        me.send({ type: 'shot', shot: { ...shot, slip: i % 2 === 0 } });
+        const r: ShotResult = me.result()!, sim = simulate(SETUPS.three.table, balls, turn, { ...shot, slip: r.shot.slip }, false, r.gust);
+        expect(r.balls).toEqual(sim.final);
+        expect(r.judgement.miscue).toBe(r.shot.slip);
+        slipped[turn].push(r.shot.slip!);
+        if (i > 1) expect(me.last('luck').luck).toBe(0.1);
+        balls = r.balls; turn = r.match.turn;
+        vi.advanceTimersByTime(r.rest + 10);
+      }
+      // 확률이 10%를 넘는 네 번째 샷부터 난다
+      for (const s of slipped) expect(s.slice(0, 6)).toEqual([false, false, false, true, true, true]);
+    } finally { random.mockRestore(); }
   });
   it('난입하면 바람까지 넣어 계산한 결과를 보내고, 세 번은 다시 나오지 않는다', () => {
-    const { a, b } = game({ ...OPTIONS, intruder: 'often', seconds: 0 }, 100);
+    const { a, b } = game({ ...OPTIONS, seconds: 0 }, 100);
     const random = vi.spyOn(Math, 'random').mockReturnValue(0.01);
     try {
       const gusts: boolean[] = [];
@@ -261,7 +254,7 @@ describe('온라인 경기', () => {
         const me: ReturnType<typeof client> = turn === 0 ? a : b, shot = aim({ balls }, turn, 1.2 + i, 4);
         me.send({ type: 'shot', shot });
         const r: ShotResult = me.result()!;
-        expect(r.balls).toEqual(simulate(SETUPS.three.table, balls, turn, shot, true, r.gust).final);
+        expect(r.balls).toEqual(simulate(SETUPS.three.table, balls, turn, r.shot, true, r.gust).final);
         gusts.push(r.gust !== null);
         balls = r.balls; turn = r.match.turn;
         vi.advanceTimersByTime(r.rest + 10);

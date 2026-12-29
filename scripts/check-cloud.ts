@@ -55,7 +55,7 @@ try {
     const kind = r % 2 ? 'four' as const : 'three' as const, { table } = SETUPS[kind];
     const seats = [await enter(cloud.url), await enter(cloud.url)];
     for (const [i, c] of seats.entries()) { const w = await c.ask({ type: 'register', nick: `방${r}_${i}` }, 'welcome'); if (r === 0) codes.push(w.code!); }
-    const { state } = await seats[0].ask({ type: 'create', options: { kind, seconds: 40, rules: RANKED_OPTIONS.rules, fatigue: false, intruder: 'often', ranked: false }, target: 100, height: 170 }, 'state');
+    const { state } = await seats[0].ask({ type: 'create', options: { kind, seconds: 40, rules: RANKED_OPTIONS.rules, ranked: false }, target: 100, height: 170 }, 'state');
     await seats[1].ask({ type: 'join', room: state.room, target: 100, height: 170 }, 'state');
     let balls: Point[] = openingBalls(kind, 0), turn: 0 | 1 = 0;
     const end = Date.now() + 30_000;
@@ -63,7 +63,7 @@ try {
       const a = Math.random() * 2 * Math.PI, dir = { x: Math.cos(a), y: Math.sin(a) }, side = Math.random() * 0.6 - 0.3, top = Math.random() * 0.6 - 0.3;
       const shot: Shot = { dirX: dir.x, dirY: dir.y, side, top, speed: i === 3 ? 7 : 1 + Math.random() * 2.5, lift: Math.sin(minCueLift(table, balls, turn, dir, side, top)) };
       const { result }: Msg<'shot'> = await seats[turn].ask({ type: 'shot', shot }, 'shot');
-      const mine = simulate(table, balls, turn, shot, false, result.gust);
+      const mine = simulate(table, balls, turn, result.shot, false, result.gust);
       compared++;
       if (result.gust) blown++;
       if (JSON.stringify(mine.final) !== JSON.stringify(result.balls)) wrong++;

@@ -1,6 +1,7 @@
 import { minCueLift } from '../shared/cue-lift.ts';
-import { afterDrink, afterShot, canDrink, rested, sober } from '../shared/fatigue.ts';
-import type { Condition, Drink } from '../shared/fatigue.ts';
+import { slips } from '../shared/chalk.ts';
+import { afterBeer, afterChalk, afterShot, canDrink, rested, sober } from '../shared/condition.ts';
+import type { Condition } from '../shared/condition.ts';
 import { planGust } from '../shared/intruder.ts';
 import type { Point } from '../shared/physics/ball.ts';
 import type { Shot } from '../shared/physics/cue.ts';
@@ -25,7 +26,7 @@ export const AWAY_LIMIT = 90_000;
 /** 상대를 기다리는 방과 끝난 방을, 아무도 없을 때 남겨 두는 시간 */
 const IDLE_LIMIT = 10 * 60_000;
 
-interface Slot { player: Player; height: number; target: number; connected: boolean; away: number; since: number; timer?: ReturnType<typeof setTimeout>; rematch: boolean; body: Condition; bodyAt: number }
+interface Slot { player: Player; height: number; target: number; connected: boolean; away: number; since: number; timer?: ReturnType<typeof setTimeout>; rematch: boolean; body: Condition; bodyAt: number; /** 다음에 칠 샷의 난수 */ luck: number }
 
 /** 두 사람의 경기 하나. 점수와 공 위치는 모두 여기서 정한다. */
 export class Room {
@@ -74,7 +75,7 @@ export class Room {
 
   add(player: Player, target: number, height: number): void {
     if (this.options.ranked && this.slots.length) target = this.slots[0].target; // 공식 경기는 목표가 같다
-    this.slots.push({ player, target, height, connected: true, away: 0, since: 0, rematch: false, body: rested(), bodyAt: 0 });
+    this.slots.push({ player, target, height, connected: true, away: 0, since: 0, rematch: false, body: rested(), bodyAt: 0, luck: Math.random() });
     if (this.slots.length === 2) this.begin(); else this.sync();
   }
 
@@ -143,18 +144,18 @@ export class Room {
 
   // ---- 경기 ----
 
-  shot(id: number, shot: Shot): void {
+  shot(id: number, asked: Shot): void {
     const by = this.slots.findIndex(s => s.player.id === id) as 0 | 1;
     // 브라우저는 공이 멈추자마자 칠 수 있으므로, 제한 시간이 시작되기 전이라도 멈춘 뒤에 온 샷은 받는다
     const open = this.phase === 'aim' || (this.phase === 'rolling' && this.match?.winner === null && Date.now() >= this.stopped);
     if (!open || !this.match || this.match.turn !== by) return this.reject(by);
-    const { table } = SETUPS[this.options.kind];
+    const { table } = SETUPS[this.options.kind], shooter = this.slots[by], shot = { ...asked, slip: slips(this.body(shooter), asked.side, asked.top, shooter.luck) };
     const len = Math.hypot(shot.dirX, shot.dirY);
     const min = Math.sin(minCueLift(table, this.balls, by, { x: shot.dirX / len, y: shot.dirY / len }, shot.side, shot.top));
     if (shot.lift < min - 0.001) return this.reject(by); // 쿠션이나 공을 통과하는 큐
     // 난입이 뽑히면 바람을 넣어 다시 계산하고, 그 결과를 그대로 판정한다
-    const { intruder } = this.options, plain = simulate(table, this.balls, by, shot, intruder !== 'off');
-    const gust = planGust(intruder, this.quiet, table, plain, by, shot, Math.random);
+    const raids = !this.options.ranked, plain = simulate(table, this.balls, by, shot, raids);
+    const gust = raids ? planGust(this.quiet, table, plain, by, shot, Math.random) : null;
     this.quiet = gust ? 0 : this.quiet + 1;
     const { events, final, duration } = gust ? simulate(table, this.balls, by, shot, false, gust) : plain;
     const judgement = judge(this.options.kind, events, by);
@@ -164,10 +165,12 @@ export class Room {
     this.balls = change === 'last' ? openingBalls(this.options.kind, 1) : final;
     this.phase = 'rolling';
     this.stopClock();
-    if (this.options.fatigue) this.setBody(this.slots[by], c => afterShot(c, shot.speed));
+    this.setBody(shooter, afterShot);
+    shooter.luck = Math.random();
 
     const rest = Math.round(duration * 1000) + SETTLE, next = this.options.seconds ? this.options.seconds * 1000 : null;
     this.all({ type: 'shot', result: { by, shot, gust, judgement, match, balls: this.balls, rest, clock: next, conditions: this.conditions() } });
+    this.send(id, { type: 'luck', luck: shooter.luck });
     const now = Date.now();
     this.bonus = 0;
     this.stopped = now + rest - SETTLE - 1000;
@@ -178,11 +181,13 @@ export class Room {
     }, rest);
   }
 
-  /** 다 마신 사람의 피로를 덜어 준다. 상대 차례에도 마실 수 있다. */
-  drink(id: number, kind: Drink, blur: number): void {
-    const s = this.slot(id);
-    if (!this.options.fatigue || !this.playing || !canDrink(s.body)) return;
-    this.setBody(s, c => afterDrink(c, kind, blur));
+  /** 상대 차례에도 마실 수 있다. */
+  drink(id: number): void { const s = this.slot(id); if (canDrink(s.body)) this.treat(s, afterBeer); }
+  chalk(id: number): void { this.treat(this.slot(id), afterChalk); }
+
+  private treat(s: Slot, change: (now: Condition) => Condition): void {
+    if (!this.playing) return;
+    this.setBody(s, change);
     this.all({ type: 'condition', conditions: this.conditions() });
   }
 
@@ -322,7 +327,7 @@ export class Room {
     return {
       room: this.id, you: you as 0 | 1, phase: this.phase, options: this.options, seats: [seat(a), b ? seat(b) : null],
       match: this.match, balls: this.balls, clock: this.clock(), paused: this.left !== null, ending: this.ending,
-      rematch: [a.rematch, b?.rematch ?? false], conditions: this.conditions(), tally: this.tally, ratings: this.ratings, note,
+      rematch: [a.rematch, b?.rematch ?? false], conditions: this.conditions(), luck: this.slots[you].luck, tally: this.tally, ratings: this.ratings, note,
     };
   }
 }

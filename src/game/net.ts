@@ -1,5 +1,5 @@
 import { CLOSE_REPLACED } from '../../shared/protocol.ts';
-import type { Condition } from '../../shared/fatigue.ts';
+import type { Condition } from '../../shared/condition.ts';
 import type { Profile, Ranking, Versus } from '../../shared/records.ts';
 import type { AvatarPose, ClientMsg, RoomOptions, RoomState, ServerMsg, ShotResult } from '../../shared/protocol.ts';
 
@@ -36,6 +36,7 @@ export interface NetHandlers {
   shot(r: ShotResult): void;
   presence(connected: [boolean, boolean], clock: number | null, paused: boolean): void;
   condition(c: [Condition, Condition]): void;
+  luck(luck: number): void;
   taunt(by: 0 | 1): void;
   pose(p: AvatarPose): void;
 }
@@ -154,6 +155,7 @@ export class Net {
       case 'ranking': return this.set({ ranking: m.ranking });
       case 'beat': this.send({ type: 'beat' }); return;
       case 'condition': return this.handlers?.condition(m.conditions);
+      case 'luck': return this.handlers?.luck(m.luck);
       case 'taunt': return this.handlers?.taunt(m.by);
       case 'pose': return this.handlers?.pose(m.pose);
       case 'closed':

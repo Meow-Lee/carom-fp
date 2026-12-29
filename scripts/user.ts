@@ -44,7 +44,7 @@ export function user({ send, run }: Page, shots?: string) {
       await mouse('mousePressed', 800, y, true);
       for (let i = 0; i < 12; i++) { await mouse('mouseMoved', 800, y += 20, true); await wait(8); }
       await drawn?.();
-      for (let i = 0; i < 90 && !(await u.text()).includes('멈추면'); i++) { await mouse('mouseMoved', 800, y -= step, true); await wait(8); }
+      for (let i = 0; i < 90 && !/멈추면|삑사리!/.test(await u.text()); i++) { await mouse('mouseMoved', 800, y -= step, true); await wait(8); }
       await mouse('mouseReleased', 800, y, true);
     },
     fps: (): Promise<number> => run(`new Promise(ok => { let n = 0; const t = performance.now(); const f = () => { n++; performance.now() - t < 1000 ? requestAnimationFrame(f) : ok(n); }; requestAnimationFrame(f); })`),

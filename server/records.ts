@@ -55,7 +55,7 @@ export class Records {
       const before = f.players.map(id => this.rating(id, o.kind));
       const made = this.db.get<{ id: number }>(`INSERT INTO matches (key, kind, finish, miss_penalty, seconds, fatigue, intruder, ranked, ending, started_at, ended_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (key) DO NOTHING RETURNING id`,
-        f.key, o.kind, +o.rules.finish, +o.rules.missPenalty, o.seconds, +o.fatigue, o.intruder, +o.ranked, f.ending, f.startedAt, now);
+        f.key, o.kind, +o.rules.finish, +o.rules.missPenalty, o.seconds, 0, o.ranked ? 'off' : 'on', +o.ranked, f.ending, f.startedAt, now);
       if (!made) return null;
       const gain = rated ? ratingChange(before[0], before[1], winner === 'draw' ? 0.5 : winner === 0 ? 1 : 0) : null;
       const after = before.map((r, i) => gain === null ? r : i === 0 ? r + gain : r - gain);

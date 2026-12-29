@@ -11,16 +11,23 @@ export interface Shot {
   speed: number;
   /** 큐를 세운 각도의 사인값. 0이면 수평 */
   lift: number;
+  /** 초크가 닳아 팁이 미끄러짐(삑사리) */
+  slip?: boolean;
 }
 
-/** 큐로 공을 친다. 당점이 한계를 넘으면 미스큐로 처리하고 true를 돌려준다. */
+/** 삑사리가 난 공은 팁이 밀어낸 쪽으로 휜다: 늘 휘는 정도와, 옆을 친 만큼 더 휘는 정도 */
+const SKID = 0.08, SKID_SIDE = 0.5;
+
+/** 큐로 공을 친다. 당점이 한계를 넘거나 팁이 미끄러지면 미스큐로 처리하고 true를 돌려준다. */
 export function strike(b: Ball, shot: Shot, table: Table): boolean {
   const R = table.radius;
-  const len = Math.sqrt(shot.dirX * shot.dirX + shot.dirY * shot.dirY);
-  const dx = shot.dirX / len, dy = shot.dirY / len;
+  const skid = shot.slip ? (shot.side < 0 ? -SKID : SKID) + shot.side * SKID_SIDE : 0;
+  const dirX = shot.dirX - skid * shot.dirY, dirY = shot.dirY + skid * shot.dirX;
+  const len = Math.sqrt(dirX * dirX + dirY * dirY);
+  const dx = dirX / len, dy = dirY / len;
   const offset = Math.sqrt(shot.side * shot.side + shot.top * shot.top);
-  const miscue = offset > CUE.maxOffset;
-  const fit = miscue ? CUE.maxOffset / offset : 1;
+  const miscue = shot.slip === true || offset > CUE.maxOffset;
+  const fit = offset > CUE.maxOffset ? CUE.maxOffset / offset : 1;
   const side = shot.side * fit, top = shot.top * fit;
   const speed = miscue ? shot.speed * 0.25 : shot.speed;
 

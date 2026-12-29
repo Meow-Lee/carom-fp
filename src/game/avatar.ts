@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { AvatarPose } from '../../shared/protocol.ts';
 import { toThree } from './coords.ts';
-import { buildDrink, DRINK_TIME } from './drink.ts';
+import { buildBeer, DRINK_TIME } from './drink.ts';
 import { haka } from './haka.ts';
 import type { Hand, Look, People, Person, Posture } from './people.ts';
 import { ANKLE, frame } from './postures.ts';
@@ -28,7 +28,7 @@ export class Avatar {
   private readonly plain = new THREE.Group();
   private person: Person | null = null;
   private wearing = '';
-  private readonly cans = { soda: buildDrink('soda'), beer: buildDrink('beer') };
+  private readonly bottle = buildBeer();
   /** 지금 자세와 바로 앞 자세. 바뀔 때 둘을 섞는다 */
   private kind = 'walk';
   private blend = 1;
@@ -64,8 +64,8 @@ export class Avatar {
     add(new THREE.BoxGeometry(0.025, 0.035, 0.03), skin, this.head).position.set(0, -0.025, -0.025);
     this.head.rotation.order = 'YXZ';
     this.plain.add(this.head);
-    this.group.add(this.plain, this.cans.soda, this.cans.beer);
-    this.cans.soda.visible = this.cans.beer.visible = false;
+    this.group.add(this.plain, this.bottle);
+    this.bottle.visible = false;
     this.group.visible = false;
   }
 
@@ -163,7 +163,7 @@ export class Avatar {
       const rub = 0.006 * Math.sin(this.acting * 14);
       next = { look: { yaw: p.yaw, pitch: -0.35 }, hands: [{ at: along(0.42), dir: f.dir(0.3, 0, 1), palm: f.dir(1, 0, 0), fist: true }, { at: along(-0.012).addScaledVector(f.dir(1, 0, 0), 0.02 + rub), dir: f.dir(-0.7, 0.1, 0.7), palm: f.dir(0, -1, 0), fist: true }] };
     } else if (p.act === 'haka') next = haka(f, p.yaw, this.acting);
-    else if (p.act) next = this.drinking(f, p.act, grip);
+    else if (p.act) next = this.drinking(f, grip);
 
     if (kind !== this.kind) { this.kind = kind; this.past = this.now; this.blend = 0; }
     this.now = next;
@@ -172,11 +172,11 @@ export class Avatar {
     if (k < 1) person.pose(this.past, 1 - k);
     person.pose(next, k);
 
-    for (const c of ['soda', 'beer'] as const) this.cans[c].visible = p.act === c;
-    if (p.act === 'soda' || p.act === 'beer') {
-      const can = this.cans[p.act], sip = sipping(this.acting), up = f.dir(0, 1 - sip * 1.05, -sip);
-      can.quaternion.setFromUnitVectors(UP, up);
-      can.position.copy(person.palm('L')).addScaledVector(up, -0.06);
+    this.bottle.visible = p.act === 'beer';
+    if (p.act === 'beer') {
+      const sip = sipping(this.acting), up = f.dir(0, 1 - sip * 1.05, -sip);
+      this.bottle.quaternion.setFromUnitVectors(UP, up);
+      this.bottle.position.copy(person.palm('L')).addScaledVector(up, -0.06);
     }
   }
 
@@ -199,9 +199,9 @@ export class Avatar {
     };
   }
 
-  private drinking(f: Frame, act: 'soda' | 'beer', grip: Hand): Posture {
-    const p = this.shown!, sip = sipping(this.acting), long = act === 'beer' ? 0.05 : 0;
-    const low = f.at(-0.1, 0.62, 0.24), mouth = toThree(p.x, p.y, p.z).addScaledVector(f.dir(0, 0, 1), 0.135 + long).add(new THREE.Vector3(0, -0.075 + 0.03, 0));
+  private drinking(f: Frame, grip: Hand): Posture {
+    const p = this.shown!, sip = sipping(this.acting);
+    const low = f.at(-0.1, 0.62, 0.24), mouth = toThree(p.x, p.y, p.z).addScaledVector(f.dir(0, 0, 1), 0.185).add(new THREE.Vector3(0, -0.075 + 0.03, 0));
     return {
       look: { yaw: p.yaw, pitch: 0.3 * sip },
       hands: [{ at: low.lerp(mouth, sip), dir: f.dir(1, 0.1, 0.35), palm: f.dir(0.3, 0, -1), fist: true, elbow: f.dir(-1, -0.4, 0.2) }, grip],

@@ -1,3 +1,4 @@
+import { CHALK } from '../../shared/chalk.ts';
 import { CUE } from '../../shared/physics/constants.ts';
 import { useSyncExternalStore } from 'react';
 import type { View } from '../game/game.ts';
@@ -13,8 +14,8 @@ function hint(v: View, n: NetView): string {
 }
 
 function hintFor(v: View, n: NetView): string {
-  if (v.act === 'soda' || v.act === 'beer') return '마시는 중';
-  if (v.fridge && v.match?.winner == null) return v.thirst ? `${v.thirst}번 더 친 뒤에 다시 마실 수 있습니다` : '1 음료 마시기  ·  2 맥주 마시기 (더 회복되지만 눈앞이 흐려집니다)';
+  if (v.act === 'beer') return '마시는 중';
+  if (v.fridge && v.match?.winner == null) return v.thirst ? `${v.thirst}번 더 친 뒤에 다시 마실 수 있습니다` : '1 맥주 마시기 (눈앞이 흐려지지만 삑사리가 줄어듭니다)';
   if (v.you !== null && v.match && n.room) {
     const rival = n.room.seats[1 - v.you]?.nick ?? '상대';
     if (v.match.winner !== null) {
@@ -26,7 +27,7 @@ function hintFor(v: View, n: NetView): string {
     if (!v.moving && v.match.turn !== v.you) return `${rival} 님이 칠 차례입니다  ·  Q 초크칠`;
   }
   if (v.match && v.match.winner !== null) return 'Enter 다시 대결  ·  Esc 메뉴';
-  if (v.miscue && v.moving) return '미스큐';
+  if (v.miscue && v.moving) return '삑사리!  ·  Q 초크칠';
   if (v.moving) return '공이 멈추면 다음 샷을 칠 수 있습니다  ·  Q 초크칠';
   if (v.mode === 'walk') {
     const ball = v.match?.turn === 1 ? '노란 공' : '흰 공';
@@ -60,14 +61,6 @@ export function Hud({ view, net }: { view: View; net: Net }) {
       )}
       <p className="hint">{hint(view, n)}</p>
       {view.stats && <p className="stats">{view.stats}</p>}
-      {view.fatigue !== null && !over && (
-        <div className="body">
-          <label>피로도 <meter min={0} max={100} low={30} high={65} optimum={0} value={view.fatigue} /></label>
-          {view.rivalFatigue !== null && <label className="rival">상대 <meter min={0} max={100} low={30} high={65} optimum={0} value={view.rivalFatigue} /></label>}
-          {view.drunk > 0 && <span>취기 {view.drunk}초</span>}
-          {view.fatigue > 30 && <small>손이 떨립니다. 냉장고에서 음료를 마시세요</small>}
-        </div>
-      )}
       <div className="corner">
         {speed !== null && (
           <div className="speed">
@@ -75,9 +68,22 @@ export function Hud({ view, net }: { view: View; net: Net }) {
             <meter min={0} max={CUE.maxSpeed} value={speed} />
           </div>
         )}
+        {!over && <Chalk view={view} />}
         {view.mode === 'stance' && <SpinPad side={view.side} top={view.top} lift={view.lift} />}
         {view.canUndo && !view.stroke && <small>Z 되돌리기 · R 처음 배치</small>}
       </div>
+    </div>
+  );
+}
+
+/** 남은 초크와, 지금 당점으로 치면 삑사리가 날 확률 */
+function Chalk({ view }: { view: View }) {
+  const left = Math.max(0, CHALK.worst - view.worn), low = view.worn >= CHALK.safe;
+  return (
+    <div className={`chalk ${low ? 'low' : ''}`}>
+      {view.drunk > 0 && <span>취기 {view.drunk}초</span>}
+      <label>초크 <meter min={0} max={CHALK.worst} low={CHALK.worst - CHALK.safe - 2} high={CHALK.worst - CHALK.safe} optimum={CHALK.worst} value={left} /></label>
+      {low && <small>{view.mode === 'stance' ? `삑사리 확률 ${view.risk}%` : 'Q를 눌러 초크칠하세요'}</small>}
     </div>
   );
 }

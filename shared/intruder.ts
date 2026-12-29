@@ -6,10 +6,8 @@ import { GUST } from './physics/gust.ts';
 import { FRAME_STRIDE, FRAME_TIME } from './physics/simulate.ts';
 import type { SimResult } from './physics/simulate.ts';
 
-export const INTRUDERS = ['off', 'rare', 'often'] as const;
-export type IntruderMode = typeof INTRUDERS[number];
 /** 샷 하나에 난입할 확률 */
-export const CHANCE: Record<IntruderMode, number> = { off: 0, rare: 0.05, often: 0.15 };
+export const CHANCE = 0.08;
 /** 난입한 뒤 다시 나오지 않는 샷의 수 */
 export const QUIET_SHOTS = 3;
 /** 친 뒤 뛰어나올 시간(초)과, 분 뒤 공이 더 굴러야 하는 시간 */
@@ -24,8 +22,8 @@ const SIDES = [{ x: 1, y: 0 }, { x: 0, y: 1 }, { x: -1, y: 0 }, { x: 0, y: -1 }]
  * 이번 샷에 난입할지, 한다면 언제 어디서 불지 정한다. result는 바람 없이 계산한 기록(record)이다.
  * 누구의 샷이고 잘 가는 공인지는 보지 않는다. quiet는 마지막 난입 뒤에 친 샷의 수다.
  */
-export function planGust(mode: IntruderMode, quiet: number, table: Table, result: SimResult, cueBall: number, shot: Shot, random: () => number): Gust | null {
-  if (quiet < QUIET_SHOTS || random() >= CHANCE[mode]) return null;
+export function planGust(quiet: number, table: Table, result: SimResult, cueBall: number, shot: Shot, random: () => number): Gust | null {
+  if (quiet < QUIET_SHOTS || random() >= CHANCE) return null;
   const last = result.duration - GUST.time - ROLL_ON;
   if (last < RUN_UP) return null;
   const count = result.final.length, frames = result.frames.length / (count * FRAME_STRIDE);

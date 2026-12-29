@@ -1,7 +1,5 @@
 // 서버와 브라우저가 주고받는 메시지. 서버는 parseClient를 통과한 것만 믿는다.
-import type { Condition, Drink } from './fatigue.ts';
-import { INTRUDERS } from './intruder.ts';
-import type { IntruderMode } from './intruder.ts';
+import type { Condition } from './condition.ts';
 import type { Point } from './physics/ball.ts';
 import { CUE } from './physics/constants.ts';
 import type { Shot } from './physics/cue.ts';
@@ -21,10 +19,10 @@ export const TAUNT = { window: 5, time: 6.4 };
 /** 같은 플레이어가 다른 창에서 접속해 이 연결을 닫을 때의 코드 */
 export const CLOSE_REPLACED = 4001;
 
-export interface RoomOptions { kind: GameKind; rules: MatchRules; seconds: number; fatigue: boolean; intruder: IntruderMode; /** 순위에 들어가는 공식 경기 */ ranked: boolean }
+export interface RoomOptions { kind: GameKind; rules: MatchRules; seconds: number; /** 순위에 들어가는 공식 경기. 구경꾼이 난입하지 않는다 */ ranked: boolean }
 
 /** 공식 경기에서 고정하는 옵션. 목표 점수는 방장이 정한 값을 둘이 같이 쓴다. */
-export const RANKED_OPTIONS = { rules: { finish: true, missPenalty: false }, fatigue: false, intruder: 'off', ranked: true } as const;
+export const RANKED_OPTIONS = { rules: { finish: true, missPenalty: false }, ranked: true } as const;
 
 /** 상대에게 보여 줄 내 모습. 좌표는 물리와 같고 z는 바닥에서의 높이다. */
 export interface AvatarPose {
@@ -36,7 +34,7 @@ export interface AvatarPose {
   /** 서서 하는 동작 */
   act: Act | null;
 }
-export const ACTS = ['chalk', 'soda', 'beer', 'haka'] as const;
+export const ACTS = ['chalk', 'beer', 'haka'] as const;
 export type Act = typeof ACTS[number];
 
 export type ClientMsg =
@@ -50,8 +48,9 @@ export type ClientMsg =
   | { type: 'resign' }
   | { type: 'rematch' }
   | { type: 'shot'; shot: Shot }
-  /** 다 마셨음. blur는 이 사람이 고른 흐림 세기 */
-  | { type: 'drink'; kind: Drink; blur: number }
+  /** 맥주를 다 마셨음, 초크칠을 끝냈음 */
+  | { type: 'drink' }
+  | { type: 'chalk' }
   | { type: 'taunt' }
   /** 서버가 보낸 beat의 답 */
   | { type: 'beat' }
@@ -79,6 +78,8 @@ export interface RoomState {
   ending: Ending | null;
   rematch: [boolean, boolean];
   conditions: [Condition, Condition];
+  /** 받는 사람이 다음에 칠 샷의 난수 */
+  luck: number;
   /** 선공이 본 두 사람의 맞대결 승패. 상대가 없으면 null */
   tally: Tally | null;
   /** 끝난 경기의 순위 점수 변화. 반영하지 않았으면 null */
@@ -112,6 +113,8 @@ export type ServerMsg =
   | { type: 'shot'; result: ShotResult }
   | { type: 'presence'; connected: [boolean, boolean]; clock: number | null; paused: boolean }
   | { type: 'condition'; conditions: [Condition, Condition] }
+  /** 받는 사람이 다음에 칠 샷의 난수. 삑사리가 날지 브라우저도 바로 알게 한다 */
+  | { type: 'luck'; luck: number }
   | { type: 'taunt'; by: 0 | 1 }
   | { type: 'profile'; profile: Profile }
   | { type: 'versus'; versus: Versus }
@@ -135,11 +138,10 @@ function readOptions(v: unknown): RoomOptions | null {
   if (!isKind(kind)) return null;
   if (!(SHOT_SECONDS as readonly unknown[]).includes(seconds)) return null;
   if (typeof rules.finish !== 'boolean' || typeof rules.missPenalty !== 'boolean') return null;
-  const intruder = INTRUDERS.find(i => i === v.intruder);
-  if (typeof v.fatigue !== 'boolean' || typeof v.ranked !== 'boolean' || !intruder) return null;
+  if (typeof v.ranked !== 'boolean') return null;
   // 제한 시간이 없으면 지고 있는 사람이 경기를 끝없이 끌 수 있다
   if (v.ranked) return seconds === 0 ? null : { kind, seconds: seconds as number, ...RANKED_OPTIONS };
-  return { kind, seconds: seconds as number, fatigue: v.fatigue, intruder, ranked: false, rules: { finish: rules.finish, missPenalty: rules.missPenalty } };
+  return { kind, seconds: seconds as number, ranked: false, rules: { finish: rules.finish, missPenalty: rules.missPenalty } };
 }
 
 function readShot(v: unknown): Shot | null {
@@ -168,7 +170,7 @@ export function parseClient(raw: string): ClientMsg | null {
   switch (m.type) {
     case 'register': return text(m.nick, 40) ? { type: 'register', nick: m.nick } : null;
     case 'hello': return text(m.code, 60) ? { type: 'hello', code: m.code } : null;
-    case 'reissue': case 'leave': case 'resign': case 'rematch': case 'taunt': case 'beat': return { type: m.type };
+    case 'reissue': case 'leave': case 'resign': case 'rematch': case 'taunt': case 'drink': case 'chalk': case 'beat': return { type: m.type };
     case 'peek': return text(m.room, 12) ? { type: 'peek', room: m.room } : null;
     case 'create': {
       const options = readOptions(m.options);
@@ -177,7 +179,6 @@ export function parseClient(raw: string): ClientMsg | null {
     case 'join': return text(m.room, 12) && whole(m.target, TARGET_RANGE) && whole(m.height, HEIGHT_RANGE)
       ? { type: 'join', room: m.room, target: m.target, height: m.height } : null;
     case 'shot': { const shot = readShot(m.shot); return shot && { type: 'shot', shot }; }
-    case 'drink': return (m.kind === 'soda' || m.kind === 'beer') && within(m.blur, 0, 1) ? { type: 'drink', kind: m.kind, blur: m.blur } : null;
     case 'profile': case 'ranking': return isKind(m.kind) ? { type: m.type, kind: m.kind } : null;
     case 'versus': return isKind(m.kind) && text(m.nick, 40) ? { type: 'versus', kind: m.kind, nick: m.nick } : null;
     case 'pose': { const pose = readPose(m.pose); return pose && { type: 'pose', pose }; }

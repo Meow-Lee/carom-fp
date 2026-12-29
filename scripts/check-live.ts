@@ -54,7 +54,7 @@ if (import.meta.main) {
   const trips: number[] = [], waits: number[] = [];
   for (let i = 0; i < 10; i++) { const t = performance.now(); await seats[0]!.ask({ type: 'ranking', kind: 'three' }, 'ranking'); trips.push(performance.now() - t); }
 
-  const { state } = await seats[0]!.ask({ type: 'create', options: { kind: 'three', seconds: 40, rules: RANKED_OPTIONS.rules, fatigue: false, intruder: 'often', ranked: false }, target: 100, height: 170 }, 'state');
+  const { state } = await seats[0]!.ask({ type: 'create', options: { kind: 'three', seconds: 40, rules: RANKED_OPTIONS.rules, ranked: false }, target: 100, height: 170 }, 'state');
   await seats[1]!.ask({ type: 'join', room: state.room, target: 100, height: 170 }, 'state');
   let balls: Point[] = openingBalls('three', 0), turn: 0 | 1 = 0, count = 0, blown = 0, wrong = 0, longest = 0;
   const { table } = SETUPS.three, end = Date.now() + seconds * 1000;
@@ -64,7 +64,7 @@ if (import.meta.main) {
     const shot: Shot = { dirX: dir.x, dirY: dir.y, side, top, speed: count % 3 === 0 ? 7 : 1 + Math.random() * 2, lift: Math.sin(minCueLift(table, balls, turn, dir, side, top)) };
     const t = performance.now(), { result }: Msg<'shot'> = await seats[turn]!.ask({ type: 'shot', shot }, 'shot');
     waits.push(performance.now() - t);
-    if (JSON.stringify(simulate(table, balls, turn, shot, false, result.gust).final) !== JSON.stringify(result.balls)) wrong++;
+    if (JSON.stringify(simulate(table, balls, turn, result.shot, false, result.gust).final) !== JSON.stringify(result.balls)) wrong++;
     count++; if (result.gust) blown++;
     longest = Math.max(longest, result.rest);
     balls = result.balls; turn = result.match.turn;

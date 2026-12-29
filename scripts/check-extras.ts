@@ -1,29 +1,28 @@
-// 피로도와 음료, 구경꾼 난입, 하카 세러머니를 실제 화면에서 조작해 본다.
+// 맥주, 초크와 삑사리, 구경꾼 난입, 하카 세러머니를 실제 화면에서 조작해 본다.
 // 사용: node scripts/check-extras.ts [스크린샷 폴더]
 import { startApp } from '../server/app.ts';
 import { until, withBrowser } from './browser.ts';
 import { checklist, user, wait } from './user.ts';
 
 const shots = process.argv[2];
-const { expect, finish } = checklist(60);
+const { expect, finish } = checklist(75);
 const app = await startApp({ port: 0, host: '127.0.0.1', dev: true, db: ':memory:' });
 
 const drinking = withBrowser('chrome', '1600,1000', async page => {
-  const { run, errors } = page, { text, hold, turn, capture, fps, open, enter } = user(page, shots);
+  const { run, errors } = page, { text, sees, hold, turn, capture, fps, open, enter, stroke } = user(page, shots);
   const blur = (): Promise<string> => run(`document.querySelector('canvas').style.filter`);
-  await open(app.url, { kind: 'three', fatigue: true, blur: 1 });
-  await until(async () => (await text()).includes('손이 떨립니다'));
+  await open(app.url, { kind: 'three' });
   await capture('extras-menu');
   await enter();
-  await until(async () => (await text()).includes('피로도'));
+  await until(async () => (await text()).includes('초크'));
 
   await turn(282);
   await hold('KeyA', 1900);
   await hold('KeyW', 2450);
   await turn(-600);
-  await until(async () => (await text()).includes('1 음료'));
+  await until(async () => (await text()).includes('1 맥주'));
   await capture('fridge');
-  await hold('Digit2');
+  await hold('Digit1');
   await wait(1300);
   await capture('drinking');
   await until(async () => (await text()).includes('취기'));
@@ -36,6 +35,29 @@ const drinking = withBrowser('chrome', '1600,1000', async page => {
   console.log(`가장 흐릴 때 ${most}px, 흐린 동안 초당 ${await fps()}장`);
   await until(async () => (await blur()) === '');
   expect(true, '흐려졌다가 다시 또렷해진다');
+
+  // 초크: 거르고 회전을 주면 삑사리가 나고, 칠하면 게이지가 다시 찬다
+  await open(app.url, { kind: 'three' });
+  await run('Math.random = () => 0.05');
+  await enter();
+  await hold('KeyW', 700);
+  const said: string[] = [];
+  for (let i = 0; i < 4; i++) {
+    await sees('E 엎드리기').catch(async e => { console.error(i, await text()); await capture('chalk-lost'); throw e; });
+    await hold('KeyE');
+    await wait(550);
+    await turn(i % 2 ? -1400 : 1400); // 공이 멀리 가지 않게 옆으로 친다
+    await hold('KeyD', 1100);
+    if (i === 3) { await capture('chalk-low'); expect(/삑사리 확률 \d+%/.test(await text()), `확률이 보인다: ${await text()}`); }
+    await stroke(4);
+    said.push((await text()).includes('삑사리!') ? '삑사리' : '정상');
+  }
+  await sees('E 엎드리기');
+  expect(said.slice(0, 2).join() === '정상,정상' && said[3] === '삑사리', `초크칠을 거르고 회전을 줌: ${said}`);
+  expect((await text()).includes('초크칠하세요'), `초크칠 전: ${await text()}`);
+  await hold('KeyQ');
+  await until(async () => !(await text()).includes('초크칠하세요'));
+  expect(true, '초크칠하면 다시 안전하다');
   for (const e of errors) console.error(e);
   expect(errors.length === 0, '오류 없음');
 });
@@ -43,8 +65,8 @@ const drinking = withBrowser('chrome', '1600,1000', async page => {
 const party = withBrowser('edge', '1600,1000', async page => {
   const { run, errors } = page, { text, sees, hold, turn, capture, fps, open, enter, stroke } = user(page, shots);
   // 난입: 늘 뽑히도록 작은 난수만 주고 네 번째 샷을 본다
-  await open(app.url, { kind: 'three', intruder: 'often' });
-  await run(`{ const r = Math.random; Math.random = () => r() * 0.149; }`);
+  await open(app.url, { kind: 'three' });
+  await run(`{ const r = Math.random; Math.random = () => r() * 0.079; }`);
   await enter();
   await turn(-350, -60);
   await wait(300);
@@ -69,7 +91,7 @@ const party = withBrowser('edge', '1600,1000', async page => {
   expect(true, '구경꾼이 난입해 분다');
 
   // 세러머니: 공이 없는 쪽으로 약하게 쳐서 아무 공도 맞히지 않는다
-  await open(app.url, { mode: 'match', kind: 'three', intruder: 'off' });
+  await open(app.url, { mode: 'match', kind: 'three' });
   await enter();
   await hold('KeyW', 700);
   await hold('KeyE');

@@ -6,14 +6,13 @@ import type { Table } from '../../shared/physics/constants.ts';
 import type { BallColor, Setup } from '../../shared/setups.ts';
 import { BENCH, FRIDGE, ROOM, TABLE_EDGE, TABLE_HEIGHT } from './player.ts';
 import type { AvatarPose } from '../../shared/protocol.ts';
-import type { Drink } from '../../shared/fatigue.ts';
 import { Avatar } from './avatar.ts';
 import { ChalkView } from './chalk.ts';
 import { Crowd } from './crowd.ts';
 import { toThree } from './coords.ts';
 import { loadPeople } from './people.ts';
 import type { Look, People } from './people.ts';
-import { buildDrink, DrinkView } from './drink.ts';
+import { buildBeer, DrinkView } from './drink.ts';
 import type { Pose } from './player.ts';
 import type { BallView } from './playback.ts';
 import { isSoftware } from './quality.ts';
@@ -35,7 +34,6 @@ export class Scene {
   private readonly ghost = new THREE.Mesh(new THREE.RingGeometry(0.94, 1, 48), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.7, side: THREE.DoubleSide }));
   private readonly chalk = new ChalkView(buildCue());
   private readonly drink = new DrinkView();
-  private readonly fridge = buildFridge();
   private readonly rival = new Avatar();
   private readonly rivalCue = buildCue();
   /** 세러머니를 할 때만 보이는 내 모습 */
@@ -67,7 +65,7 @@ export class Scene {
     env.dispose();
     this.scene.background = new THREE.Color('#0d0f11');
     this.ghost.rotation.x = -Math.PI / 2;
-    this.scene.add(buildRoom(), this.fridge, this.tableGroup, this.cue, this.guide, this.ghost, this.camera, this.rival.group, this.rivalCue, this.self.group, this.crowd.group);
+    this.scene.add(buildRoom(), buildFridge(), this.tableGroup, this.cue, this.guide, this.ghost, this.camera, this.rival.group, this.rivalCue, this.self.group, this.crowd.group);
     this.rivalCue.visible = false;
     this.camera.add(this.chalk.group, this.drink.group);
     this.setGuide(null);
@@ -113,20 +111,13 @@ export class Scene {
 
   setChalk(progress: number | null): void { this.chalk.update(progress); }
 
-  setDrink(kind: Drink | null, progress: number): void { this.drink.update(kind, progress); }
+  setDrink(progress: number | null): void { this.drink.update(progress); }
 
   /** 취했을 때 화면 전체를 흐린다. amount는 0~1 */
   setHaze(amount: number): void {
     const { canvas } = this.size(), px = Math.round(amount * canvas.clientHeight / 90 * 2) / 2;
     const filter = px > 0 ? `blur(${px}px)` : '';
     if (canvas.style.filter !== filter) canvas.style.filter = filter;
-  }
-
-  /** 피로도를 쓰지 않으면 냉장고도 없다. */
-  setFridge(on: boolean): void {
-    if (this.fridge.visible === on) return;
-    this.fridge.visible = on;
-    this.renderer.shadowMap.needsUpdate = true;
   }
 
   /** 공을 옮기고 dt 동안의 회전을 더한다. */
@@ -425,7 +416,7 @@ function furnish(g: THREE.Group): void {
   g.add(all);
 }
 
-/** 유리문 안에 음료가 보이는 냉장고. 문은 테이블 쪽(+z)을 본다. */
+/** 유리문 안에 맥주가 보이는 냉장고. 문은 테이블 쪽(+z)을 본다. */
 function buildFridge(): THREE.Group {
   const g = new THREE.Group(), { w, d } = FRIDGE, h = 1.85;
   const shell = new THREE.MeshLambertMaterial({ color: '#1d2226' });
@@ -438,15 +429,15 @@ function buildFridge(): THREE.Group {
   g.add(back);
   const shelf = new THREE.MeshLambertMaterial({ color: '#c3cbd0' });
   // 같은 모양을 한 번에 그린다
-  const spots: Record<Drink, THREE.Vector3[]> = { soda: [], beer: [] };
+  const spots: THREE.Vector3[] = [];
   for (let row = 0; row < 4; row++) {
     const y = 0.21 + row * 0.36;
     g.add(box(w - 0.08, 0.012, d - 0.12, shelf, 0, y - 0.006, 0));
-    for (let i = 0; i < 6; i++) for (const z of [0.02, 0.16]) spots[row < 2 ? 'beer' : 'soda'].push(new THREE.Vector3((i - 2.5) * 0.095, y, z));
+    for (let i = 0; i < 6; i++) for (const z of [0.02, 0.16]) spots.push(new THREE.Vector3((i - 2.5) * 0.095, y, z));
   }
-  for (const kind of ['soda', 'beer'] as const) for (const part of buildDrink(kind).children as THREE.Mesh<THREE.BufferGeometry, THREE.Material>[]) {
-    const many = new THREE.InstancedMesh(part.geometry, part.material, spots[kind].length);
-    spots[kind].forEach((p, i) => many.setMatrixAt(i, new THREE.Matrix4().makeTranslation(p.x, p.y + part.position.y, p.z)));
+  for (const part of buildBeer().children as THREE.Mesh<THREE.BufferGeometry, THREE.Material>[]) {
+    const many = new THREE.InstancedMesh(part.geometry, part.material, spots.length);
+    spots.forEach((p, i) => many.setMatrixAt(i, new THREE.Matrix4().makeTranslation(p.x, p.y + part.position.y, p.z)));
     g.add(many);
   }
   const glass = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.08, h - 0.4), new THREE.MeshStandardMaterial({ color: '#cfe6f2', transparent: true, opacity: 0.12, roughness: 0.05 }));
@@ -454,7 +445,7 @@ function buildFridge(): THREE.Group {
   g.add(glass, box(0.025, 0.5, 0.03, shelf, -w / 2 + 0.08, 1.05, d / 2 + 0.01));
   const sign = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.1, 0.15), new THREE.MeshBasicMaterial({ map: paint(512, 128, c => {
     c.fillStyle = '#b3261e'; c.fillRect(0, 0, 512, 128);
-    c.fillStyle = '#fff'; c.font = "bold 74px system-ui, 'Malgun Gothic', sans-serif"; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('시원한 음료', 256, 68);
+    c.fillStyle = '#fff'; c.font = "bold 74px system-ui, 'Malgun Gothic', sans-serif"; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('시원한 맥주', 256, 68);
   }) }));
   sign.position.set(0, h - 0.1, d / 2 + 0.002);
   g.add(sign);

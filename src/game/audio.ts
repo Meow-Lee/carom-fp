@@ -26,15 +26,16 @@ export class Sound {
 
   cue(speed: number, miscue: boolean): void {
     this.hit(miscue ? 1500 : 750, 0.05, miscue ? 5000 : 1300, 0.3 + 0.5 * Math.min(1, speed / 4), 0);
+    if (miscue) this.voice(1900, 1150, 0.16, 2600, 0.12, 0, 0.01); // 삑
   }
 
   /** 초크를 한 번 문지르는 소리 */
   chalk(): void { this.hit(0, 0.26, 4200, 0.16, 0.15); }
 
-  /** 캔이나 병을 따는 소리 */
-  open(beer: boolean): void {
-    this.hit(beer ? 900 : 1800, 0.05, 3800, 0.4, 0.1);
-    this.hit(0, beer ? 0.3 : 0.7, 6500, 0.12, 0.1);
+  /** 병을 따는 소리 */
+  open(): void {
+    this.hit(900, 0.05, 3800, 0.4, 0.1);
+    this.hit(0, 0.3, 6500, 0.12, 0.1);
   }
 
   /** 한 모금 삼키는 소리 */

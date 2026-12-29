@@ -185,7 +185,7 @@ describe('경기에서 전적까지', () => {
 
   it('공식 경기의 옵션은 서버가 정하고, 시간 제한이 없거나 목표가 너무 낮으면 받지 않는다', () => {
     const make = (options: object, target = 10) => parseClient(JSON.stringify({ type: 'create', options, target, height: 170 }));
-    expect(make({ ...OFFICIAL, fatigue: true, intruder: 'often', rules: { finish: false, missPenalty: true } })).toMatchObject({ options: OFFICIAL });
+    expect(make({ ...OFFICIAL, rules: { finish: false, missPenalty: true } })).toMatchObject({ options: OFFICIAL });
     expect(make({ ...OFFICIAL, seconds: 0 })).toBeNull();
     expect(make(OFFICIAL, RANKED.minTarget - 1)).toBeNull();
     expect(make(FREE, 1)).not.toBeNull();
