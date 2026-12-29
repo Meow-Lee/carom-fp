@@ -15,7 +15,7 @@
     "calibrate": "node scripts/calibrate.ts",
     "check:browser": "node --disable-warning=ExperimentalWarning scripts/check-browser.ts",
     "typecheck": "tsc --noEmit && tsc --noEmit -p worker",
-    "test": "vitest run",
+    "test": "vite build && vitest run",
     "check:cloud": "node --disable-warning=ExperimentalWarning scripts/check-cloud.ts",
     "check:online": "node --disable-warning=ExperimentalWarning scripts/check-online.ts",
     "check:extras": "node --disable-warning=ExperimentalWarning scripts/check-extras.ts",

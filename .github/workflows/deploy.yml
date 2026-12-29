@@ -24,8 +24,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
+      # 테스트가 먼저 빌드한다
       - run: npm test
-      - run: npm run build
       # Cloudflare 실행 환경에서 샷의 결과와 전적 저장을 확인한다
       - run: npm run check:cloud
 
