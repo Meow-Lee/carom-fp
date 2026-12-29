@@ -40,13 +40,19 @@ export interface RoomOptions {
 /** 공식 경기에서 고정하는 옵션. 목표 점수는 방장이 정한 값을 둘이 같이 쓴다. */
 export const RANKED_OPTIONS = { rules: { finish: true, missPenalty: false }, ranked: true, size: 2, team: false } as const;
 
+/** 칠 때의 몸. stand: 서서 숙임, sit: 나무틀에 걸터앉음, leg: 한 다리를 나무틀에 걸침 */
+export const BODIES = ['stand', 'sit', 'leg'] as const;
+export type Body = typeof BODIES[number];
+
 /** 상대에게 보여 줄 내 모습. 좌표는 물리와 같고 z는 바닥에서의 높이다. */
 export interface AvatarPose {
   x: number; y: number; z: number; yaw: number; pitch: number;
   /** 발 위치 */
   fx: number; fy: number;
   /** 엎드려 있을 때의 큐. 서 있으면 null */
-  cue: { yaw: number; lift: number; side: number; top: number; gap: number } | null;
+  cue: { yaw: number; lift: number; side: number; top: number; gap: number; body?: Body } | null;
+  /** 왼손으로 치는 사람 */
+  left?: boolean;
   /** 서서 하는 동작 */
   act: Act | null;
 }
@@ -197,10 +203,10 @@ function readPose(v: unknown): AvatarPose | null {
   if (!isObj(v)) return null;
   const { x, y, z, yaw, pitch, fx, fy, act, cue } = v;
   if (![x, y, fx, fy].every(n => within(n, -10, 10)) || !within(z, 0, 3) || !within(yaw, -1e4, 1e4) || !within(pitch, -2, 2)) return null;
-  const pose = { x, y, z, yaw, pitch, fx, fy, act: ACTS.find(a => a === act) ?? null, cue: null } as AvatarPose;
+  const pose = { x, y, z, yaw, pitch, fx, fy, act: ACTS.find(a => a === act) ?? null, cue: null, left: v.left === true } as AvatarPose;
   if (cue === null) return pose;
   if (!isObj(cue) || !within(cue.yaw, -1e4, 1e4) || !within(cue.lift, 0, 1.2) || !within(cue.side, -1, 1) || !within(cue.top, -1, 1) || !within(cue.gap, -0.5, 0.5)) return null;
-  return { ...pose, cue: { yaw: cue.yaw, lift: cue.lift, side: cue.side, top: cue.top, gap: cue.gap } };
+  return { ...pose, cue: { yaw: cue.yaw, lift: cue.lift, side: cue.side, top: cue.top, gap: cue.gap, body: BODIES.find(b => b === cue.body) } };
 }
 
 /** 형식과 범위가 맞는 메시지만 돌려준다. 모르는 값은 버리고 새 객체로 만든다. */

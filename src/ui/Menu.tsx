@@ -58,11 +58,15 @@ function Gestures() {
   return (
       <dl>
         <dt>화면 밀기</dt><dd>둘러보기. 엎드리면 겨냥합니다. 천천히 밀수록 세밀합니다</dd>
-        <dt>치러 가기</dt><dd>공 뒤로 걸어가 엎드리기</dd>
+        <dt>왼쪽 원</dt><dd>밀어서 걷기. 여러 쪽에서 공을 볼 수 있습니다</dd>
+        <dt>엎드리기</dt><dd>공 가까이에서, 서 있는 쪽을 보고 엎드리기</dd>
+        <dt>치러 가기</dt><dd>공 뒤로 저절로 걸어가 엎드리기</dd>
         <dt>오른쪽 큐 자리</dt><dd>아래로 당겼다가 위로 밀어 치기. 빨리 밀수록 셉니다</dd>
         <dt>공 그림</dt><dd>끌어서 당점 옮기기, 두 번 누르면 가운데</dd>
         <dt>◀ ▶</dt><dd>누르고 있으면 아주 조금씩 겨냥</dd>
-        <dt>초크칠</dt><dd>거르면 삑사리가 납니다</dd>
+        <dt>왼손으로</dt><dd>이번 샷만 손을 바꿔 치기</dd>
+        <dt>걸터앉기</dt><dd>자리가 되면 앉거나 다리를 걸치고 치기</dd>
+        <dt>초크칠</dt><dd>일어서서 큐 끝에 초크칠하기</dd>
       </dl>
   );
 }
@@ -72,10 +76,11 @@ function Keys() {
       <dl>
         <dt>WASD</dt><dd>걷기 / 엎드리면 당점 이동</dd>
         <dt>E</dt><dd>엎드리기, 일어나기</dd>
-        <dt>Q</dt><dd>초크칠. 거르면 삑사리가 납니다</dd>
+        <dt>Q</dt><dd>초크칠</dd>
         <dt>1</dt><dd>냉장고 앞에서 맥주 마시기</dd>
         <dt>T</dt><dd>상대가 실수한 직후 하카 세러머니</dd>
         <dt>Enter</dt><dd>온라인에서 채팅</dd>
+        <dt>X · V</dt><dd>엎드려서: 손 바꾸기 · 걸터앉기나 다리 걸치기</dd>
         <dt>왼쪽 버튼</dt><dd>누른 채 마우스를 당겼다 밀어 치기</dd>
         <dt>오른쪽 버튼</dt><dd>공을 치지 않는 연습 스트로크</dd>
         <dt>Shift · 휠</dt><dd>세밀하게 겨냥 · 상체 높이</dd>
@@ -145,6 +150,7 @@ export function BodyFields({ settings, kind, min = TARGET.min, target, change }:
       <NumberField id="height" label="키" unit="cm" min={HEIGHT.min} max={HEIGHT.max} step={1} value={settings.height} onChange={height => change({ height })} />
       {target && <NumberField key={`${kind}-${min}`} id="target" label="목표" unit="점" min={min * unit} max={TARGET.max * unit} step={unit} value={Math.max(min, settings.target[kind]) * unit}
         onChange={v => change({ target: { ...settings.target, [kind]: v / unit } })} />}
+      <Choice label="주로 쓰는 손" value={settings.left ? 'left' : 'right'} options={{ right: '오른손', left: '왼손' }} onChange={v => change({ left: v === 'left' })} />
     </div>
   );
 }

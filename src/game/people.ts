@@ -7,8 +7,15 @@ export const LOOKS = ['hoodie', 'casual', 'suit', 'farmer', 'worker', 'punk', 'r
 export type Look = typeof LOOKS[number];
 export type Gait = 'Idle_Neutral' | 'Walk' | 'Run';
 
-/** 손바닥 가운데의 자리와 손가락이 향하는 쪽, 손바닥이 보는 쪽(모두 three 좌표) */
-export interface Hand { at: V; dir?: V; palm?: V; fist?: boolean; /** 팔꿈치가 나오는 쪽 */ elbow?: V }
+/**
+ * 손이 닿을 자리와 손가락이 향하는 쪽, 손바닥이 보는 쪽(모두 three 좌표).
+ * touch는 손의 어디가 at에 닿는지로, 손목에서 손가락 쪽, 손바닥 쪽, 검지 쪽이며 단위는 손목에서 손가락 뿌리까지의 길이다.
+ */
+export interface Hand { at: V; dir?: V; palm?: V; fist?: boolean; touch?: Touch; /** 팔꿈치가 나오는 쪽 */ elbow?: V }
+
+export type Touch = readonly [number, number, number];
+/** 주먹 안의 빈 곳(쥔 물건이 지나가는 자리)과 편 손바닥의 겉면 */
+const HOLLOW: Touch = [0.86, 0.14, -0.05], FLAT: Touch = [0.8, 0.4, 0];
 
 /** 몸을 직접 움직일 때의 목표. 비운 곳은 걷기나 서 있기 동작을 그대로 쓴다. 왼쪽이 0번이다. */
 export interface Posture {
@@ -223,18 +230,24 @@ export class Person {
   /** 지금 화면에 보이는 관절의 자리 */
   at(name: string): V { return this.bone(name).getWorldPosition(new THREE.Vector3()); }
 
-  /** 손바닥 가운데의 자리. 손에 든 물건을 그릴 때 쓴다. */
-  palm(side: 'L' | 'R'): V { return this.at(`Wrist${side}`).lerp(this.at(`Middle1${side}`), 0.85); }
+  /** 주먹 안의 자리. 손에 든 물건을 그릴 때 쓴다. */
+  hollow(s: 'L' | 'R'): V {
+    const wrist = this.at(`Wrist${s}`), dir = this.at(`Middle2${s}`).sub(wrist), size = dir.length();
+    dir.normalize();
+    return wrist.add(inHand(HOLLOW, dir, this.facing(s, dir), s).multiplyScalar(size));
+  }
+
+  /** 손바닥이 보는 쪽. 손가락 뿌리(이름 끝이 2)로 잰다. 끝이 1인 뼈는 모두 손목 바로 앞에 겹쳐 있다. */
+  private facing(s: 'L' | 'R', dir: V): V { return this.at(`Index2${s}`).sub(this.at(`Pinky2${s}`)).cross(dir).multiplyScalar(s === 'L' ? -1 : 1).projectOnPlane(dir).normalize(); }
 
   dispose(): void { this.mesh.geometry.dispose(); this.mesh.skeleton.dispose(); this.skin.dispose(); (this.mask.material as THREE.Material).dispose(); }
 
   private bone(name: string): THREE.Object3D { return this.bones.get(name)!; }
 
   private reach(s: 'L' | 'R', out: number, hand: Hand, left: V, forward: V, k: number): void {
-    const wrist = this.bone(`Wrist${s}`), size = this.at(`Wrist${s}`).distanceTo(this.at(`Middle1${s}`)) * 0.85;
-    const goal = hand.at.clone();
-    if (hand.dir) goal.addScaledVector(hand.dir, -size);
-    else goal.addScaledVector(goal.clone().sub(this.at(`UpperArm${s}`)).normalize(), -size);
+    const wrist = this.bone(`Wrist${s}`), size = this.at(`Wrist${s}`).distanceTo(this.at(`Middle2${s}`));
+    const touch = hand.touch ?? (hand.fist ? HOLLOW : FLAT), dir = hand.dir ?? hand.at.clone().sub(this.at(`UpperArm${s}`)).normalize();
+    const goal = hand.at.clone().addScaledVector(inHand(touch, dir, hand.palm?.clone().projectOnPlane(dir).normalize() ?? null, s), -size);
     const now = this.at(`Wrist${s}`), fore = now.distanceTo(this.at(`LowerArm${s}`));
     const elbow = hand.elbow ?? new THREE.Vector3(0, -0.8, 0).addScaledVector(left, out * 0.6).addScaledVector(forward, -0.5);
     // 모델의 팔이 짧아, 모자라면 표가 나지 않을 만큼만 늘인다
@@ -243,11 +256,10 @@ export class Person {
     if (stretch > 1) { this.bone(`LowerArm${s}`).position.multiplyScalar(stretch); wrist.position.multiplyScalar(stretch); this.bone(`UpperArm${s}`).updateWorldMatrix(false, true); }
     this.bend(`UpperArm${s}`, `LowerArm${s}`, fore * stretch, to, elbow);
     if (hand.dir) {
-      const turn = new THREE.Quaternion().setFromUnitVectors(this.at(`Middle1${s}`).sub(this.at(`Wrist${s}`)).normalize(), hand.dir);
+      const turn = new THREE.Quaternion().setFromUnitVectors(this.at(`Middle2${s}`).sub(this.at(`Wrist${s}`)).normalize(), hand.dir);
       this.spin(wrist, new THREE.Quaternion().slerp(turn, k));
       if (hand.palm) {
-        const across = this.at(`Index1${s}`).sub(this.at(`Pinky1${s}`)), axis = hand.dir;
-        const facing = across.cross(axis).multiplyScalar(-out).projectOnPlane(axis).normalize(), want = hand.palm.clone().projectOnPlane(axis).normalize();
+        const axis = hand.dir, facing = this.facing(s, axis), want = hand.palm.clone().projectOnPlane(axis).normalize();
         const angle = Math.atan2(axis.dot(facing.clone().cross(want)), facing.dot(want));
         this.spin(wrist, new THREE.Quaternion().setFromAxisAngle(axis, angle * k));
       }
@@ -283,6 +295,12 @@ export class Person {
     bone.quaternion.copy(bone.parent!.getWorldQuaternion(this.r).invert().multiply(world));
     bone.updateWorldMatrix(false, true);
   }
+}
+
+/** 손 안의 자리를 손목에서 잰 방향으로 바꾼다. 손바닥 쪽을 모르면 손가락 쪽으로만 잰다. */
+function inHand([along, deep, index]: Touch, dir: V, palm: V | null, s: 'L' | 'R'): V {
+  const v = dir.clone().multiplyScalar(along);
+  return palm ? v.addScaledVector(palm, deep).addScaledVector(dir.clone().cross(palm), s === 'L' ? -index : index) : v;
 }
 
 /** 재질 이름별 색을 꼭짓점마다 칠한다. paint로 옷과 머리 색을 바꾼다. */

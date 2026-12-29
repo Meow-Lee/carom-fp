@@ -3,7 +3,7 @@ import { minCueLift } from '../shared/cue-lift.ts';
 import { CUE, THREE_CUSHION_TABLE as T } from '../shared/physics/constants.ts';
 import { simulate } from '../shared/physics/simulate.ts';
 import { Playback } from '../src/game/playback.ts';
-import { blendPose, clampHeight, eyeHeight, HEIGHT, standBehind, stancePose, standingPose, TABLE_HEIGHT, walk } from '../src/game/player.ts';
+import { blendPose, clampHeight, eyeHeight, HEIGHT, standBehind, stancePose, standingPose, TABLE_HEIGHT, viewOf, VIEWS, walk } from '../src/game/player.ts';
 import { Stroke } from '../src/game/stroke.ts';
 
 const deg = (r: number) => r * 180 / Math.PI;
@@ -24,6 +24,17 @@ describe('키에 따른 시점', () => {
       expect(z).toBeLessThan(eyeHeight(cm));
       expect(z).toBeGreaterThan(TABLE_HEIGHT + 0.1);
     }
+  });
+  it('걸터앉으면 더 높고 넓게, 다리를 걸치면 더 낮고 가깝게 보며, 눈은 늘 큐보다 위에 있다', () => {
+    for (let cm = HEIGHT.min; cm <= HEIGHT.max; cm += 10) for (const lift of [0.035, 0.3, 0.8]) {
+      const at = (body: keyof typeof VIEWS) => stancePose({ x: 0, y: 0 }, 0, cm, 1, lift, 0, viewOf(body, false)), [stand, sit, leg] = [at('stand'), at('sit'), at('leg')];
+      expect(sit.z).toBeGreaterThan(stand.z);
+      expect(leg.z).toBeLessThanOrEqual(stand.z);
+      expect(sit.fov).toBeGreaterThan(stand.fov);
+      expect(leg.fov).toBeLessThan(stand.fov);
+      for (const p of [stand, sit, leg]) { expect(p.y).toBeCloseTo(0); expect(p.z - TABLE_HEIGHT).toBeGreaterThan(-p.x * Math.tan(lift) + 0.1); }
+    }
+    expect(viewOf('sit', true).roll).toBe(-viewOf('sit', false).roll);
   });
   it('잘못된 키는 쓸 수 있는 값으로 바꾼다', () => {
     expect([clampHeight(NaN), clampHeight(0), clampHeight(999), clampHeight(172.4)]).toEqual([HEIGHT.initial, HEIGHT.min, HEIGHT.max, 172]);

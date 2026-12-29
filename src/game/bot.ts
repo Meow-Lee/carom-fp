@@ -1,6 +1,6 @@
 import { CHALK } from '../../shared/chalk.ts';
 import type { Point } from '../../shared/physics/ball.ts';
-import type { AvatarPose } from '../../shared/protocol.ts';
+import type { AvatarPose, Body } from '../../shared/protocol.ts';
 import { SETUPS } from '../../shared/setups.ts';
 import type { Plan, Question } from './brain.ts';
 import { riseFrom, takeStance } from './bridge.ts';
@@ -36,6 +36,8 @@ export class Bot {
   private hold = 0;
   private plan: Plan | null = null;
   private stand: Stand | null = null;
+  /** 이번 샷의 손과 자세 */
+  private form: { left: boolean; body: Body } = { left: false, body: 'stand' };
   private act: { kind: 'chalk' | 'haka'; time: number } | null = null;
   private route: Route | null = null;
   /** 이번 상대 차례에 이미 비켜섰는지 */
@@ -72,12 +74,12 @@ export class Bot {
     else if (this.state === 'aim' && this.time >= this.hold) {
       this.enter('follow');
       this.orders.strike(this.plan!);
-    } else if (this.state === 'follow' && this.time > FOLLOW) this.enter('idle');
+    } else if (this.state === 'follow' && this.time > FOLLOW) { this.enter('idle'); this.form = { left: false, body: 'stand' }; }
 
     if (this.state === 'aim' || this.state === 'follow') return this.stoop(s);
     const look = this.act?.kind === 'haka' ? s.rival : s.ball, to = heading ?? Math.atan2(look.y - this.at.y, look.x - this.at.x);
     this.yaw += Math.atan2(Math.sin(to - this.yaw), Math.cos(to - this.yaw)) * Math.min(1, dt * 7);
-    return { ...this.at, z: eyeHeight(BOT_HEIGHT), yaw: this.yaw, pitch: heading === null ? -0.3 : -0.1, fx: this.at.x, fy: this.at.y, cue: null, act: this.act?.kind ?? null };
+    return { ...this.at, z: eyeHeight(BOT_HEIGHT), yaw: this.yaw, pitch: heading === null ? -0.3 : -0.1, fx: this.at.x, fy: this.at.y, cue: null, act: this.act?.kind ?? null, left: this.form.left };
   }
 
   private enter(state: Bot['state']): void { this.state = state; this.time = 0; }
@@ -101,7 +103,10 @@ export class Bot {
   private approach(p: Plan, s: Situation): void {
     const { table } = SETUPS[s.question!.kind];
     if (!this.stand) {
-      this.stand = takeStance(table, s.balls, s.cue, p.yaw, p.lift, p.top, BOT_HEIGHT);
+      // 오른손잡이라 오른손으로 서서 닿지 않을 때만 왼손을 쓰고, 그래도 안 되면 나무틀에 오른다
+      const by = (left: boolean) => takeStance(table, s.balls, s.cue, p.yaw, p.lift, p.top, BOT_HEIGHT, null, false, { left }), right = by(false), other = right.body === 'stand' ? right : by(true);
+      this.stand = other.body === 'stand' ? other : right;
+      this.form = { left: this.stand.left, body: this.stand.body };
       this.go(riseFrom(this.stand, table, WALKWAY), s);
     }
     if (this.route) return;
@@ -117,7 +122,7 @@ export class Bot {
     const gap = !aiming ? -0.12 : left < 0.55 ? 0.05 + 0.13 * Math.min(1, (0.55 - left) / 0.4) : 0.05 + 0.05 * (1 - Math.cos(Math.max(0, time - 0.8) * 2 * Math.PI / 0.75));
     const yaw = p.yaw + wobble, eye = stancePose(s.balls[s.cue], yaw, BOT_HEIGHT, 1, p.lift, 0);
     this.yaw = p.yaw;
-    return { x: eye.x, y: eye.y, z: eye.z, yaw, pitch: eye.pitch, fx: this.at.x, fy: this.at.y, act: null, cue: { yaw, lift: p.lift, side: p.side, top: p.top, gap } };
+    return { x: eye.x, y: eye.y, z: eye.z, yaw, pitch: eye.pitch, fx: this.at.x, fy: this.at.y, act: null, left: this.form.left, cue: { yaw, lift: p.lift, side: p.side, top: p.top, gap, body: this.form.body } };
   }
 
   private go(to: Point, s: Situation): void {

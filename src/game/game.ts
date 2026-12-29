@@ -1,5 +1,5 @@
 import { minCueLift } from '../../shared/cue-lift.ts';
-import { slipChance, slips } from '../../shared/chalk.ts';
+import { slips } from '../../shared/chalk.ts';
 import { afterBeer, afterChalk, afterShot, canDrink, haze, rested, sober } from '../../shared/condition.ts';
 import type { Condition } from '../../shared/condition.ts';
 import { planGust } from '../../shared/intruder.ts';
@@ -9,8 +9,8 @@ import { cushionContact } from '../../shared/physics/cushion.ts';
 import type { Shot } from '../../shared/physics/cue.ts';
 import type { Gust } from '../../shared/physics/gust.ts';
 import { simulate } from '../../shared/physics/simulate.ts';
-import { TAUNT } from '../../shared/protocol.ts';
-import type { Act, AvatarPose, RoomState, ShotResult } from '../../shared/protocol.ts';
+import { BODIES, TAUNT } from '../../shared/protocol.ts';
+import type { Act, AvatarPose, Body, RoomState, ShotResult } from '../../shared/protocol.ts';
 import { canTaunt, judge } from '../../shared/rules/judge.ts';
 import { applyShot, MAX_PLAYERS, needsFinish, newMatch } from '../../shared/rules/match.ts';
 import type { Match } from '../../shared/rules/match.ts';
@@ -25,14 +25,14 @@ import type { Call } from './call.ts';
 import { CHALK_STROKES, CHALK_TIME } from './chalk.ts';
 import { CROWD_BLOCKS } from './crowd.ts';
 import { DRINK_TIME, GULPS, OPEN_AT } from './drink.ts';
-import { riseFrom, takeStance } from './bridge.ts';
+import { bodiesFor, riseFrom, takeStance } from './bridge.ts';
 import type { Stand } from './bridge.ts';
 import { HAKA_BEATS, HAKA_TIME } from './haka.ts';
 import { playerLooks } from './people.ts';
 import { Playback } from './playback.ts';
 import type { Net } from './net.ts';
-import { atFridge, BENCH, blendPose, FRIDGE, stancePose, ROOM, standBehind, standingPose, TABLE_EDGE, walk, WALKWAY } from './player.ts';
-import type { Block, Pose } from './player.ts';
+import { atFridge, BENCH, blendPose, FRIDGE, stancePose, ROOM, standBehind, standingPose, TABLE_EDGE, viewOf, VIEWS, walk, WALKWAY } from './player.ts';
+import type { Block, Pose, View as Sight } from './player.ts';
 import { FrameWatch, LEVELS } from './quality.ts';
 import { Scene } from './scene.ts';
 import { loadSettings, saveSettings } from './settings.ts';
@@ -93,10 +93,9 @@ export interface View {
   miscue: boolean;
   canUndo: boolean;
   act: Act | null;
-  /** 마지막 초크칠 뒤에 친 샷 */
-  worn: number;
-  /** 지금 치면 삑사리가 날 확률(%) */
-  risk: number;
+  /** 지금 큐를 쥔 손과, 눌러서 바꿀 수 있는 다음 자세. 다른 자세가 안 되면 null */
+  left: boolean;
+  nextBody: Body | null;
   /** 취기가 가실 때까지 남은 시간(초) */
   drunk: number;
   /** 다시 마시려면 쳐야 하는 샷 */
@@ -213,6 +212,12 @@ export class Game {
   private stancePoint: Point = { x: 0, y: 0 };
   /** 엎드린 몸과 손의 자리 */
   private stand: Stand | null = null;
+  /** 이번 샷에 쓰는 손과 고른 자세. 엎드릴 때마다 처음 값으로 돌아간다 */
+  private left = this.settings.left;
+  private wish: Body | null = null;
+  private nextBody: Body | null = null;
+  /** 지금 보이는 시야. 자세를 바꾸면 부드럽게 옮겨 간다 */
+  private sight: Sight = { ...VIEWS.stand };
   private stroke = new Stroke();
   /** 친 뒤 큐가 따라 나가는 동안 남은 시간 */
   private follow = 0;
@@ -221,6 +226,8 @@ export class Game {
 
   /** 버튼을 눌러 걸어가는 길과, 도착해서 할 일 */
   private route: { path: Route; face: (at: Point) => number; then: () => void } | null = null;
+  /** 조이스틱을 민 정도: 오른쪽과 앞, -1~1 */
+  private stick: Point = { x: 0, y: 0 };
   /** 누르고 있는 겨냥 버튼의 방향 */
   private nudging = 0;
 
@@ -515,8 +522,8 @@ export class Game {
     const r = (v: number) => Math.round(v * 1000) / 1000;
     const feet = this.mode === 'stance' && this.stand ? riseFrom(this.stand, this.setup.table, WALKWAY) : this.at;
     const p: AvatarPose = {
-      x: r(pose.x), y: r(pose.y), z: r(pose.z), yaw: r(pose.yaw), pitch: r(pose.pitch), fx: r(feet.x), fy: r(feet.y), act: this.act?.kind ?? null,
-      cue: this.mode === 'stance' ? { yaw: r(this.aim), lift: r(this.lift), side: r(this.side), top: r(this.top), gap: r(gap) } : null,
+      x: r(pose.x), y: r(pose.y), z: r(pose.z), yaw: r(pose.yaw), pitch: r(pose.pitch), fx: r(feet.x), fy: r(feet.y), act: this.act?.kind ?? null, left: this.mode === 'stance' ? this.left : this.settings.left,
+      cue: this.mode === 'stance' ? { yaw: r(this.aim), lift: r(this.lift), side: r(this.side), top: r(this.top), gap: r(gap), body: this.stand?.body } : null,
     };
     const text = JSON.stringify(p);
     if (text === o.lastPose && now - o.sent < 1000) return; // 가만히 있으면 1초에 한 번만
@@ -531,6 +538,7 @@ export class Game {
     this.playing = on;
     this.typing = false;
     this.nudging = 0;
+    this.stick = { x: 0, y: 0 };
     this.keys.clear();
     this.stroke.end();
     this.publish();
@@ -593,6 +601,15 @@ export class Game {
     this.turnAim(dx * aimGain(dx, ms), dy * aimGain(dy, ms) * 0.5);
   }
 
+  /** 조이스틱으로 걷는다. 걸어가던 길이 있으면 그만둔다. */
+  stroll(right: number, forward: number): void {
+    this.stick = { x: right, y: forward };
+    if (right || forward) this.route = null;
+  }
+
+  /** 서 있는 쪽에서 공을 보고 엎드린다. */
+  lieDown(): void { this.address(); }
+
   /** 큐 자리를 누르고, 움직이고, 뗀다. height는 큐 자리의 높이(px) */
   cueDown(t: number): void { this.grabCue('shoot', t); }
   cueMove(dy: number, height: number, t: number): void { this.moveCue(cuePixels(dy, height), t); }
@@ -629,6 +646,23 @@ export class Game {
     this.route = { path: new Route([this.at, ...stops], this.setup.table, HURRY), face, then };
   }
 
+  private get settled(): boolean { return this.mode === 'stance' && this.crouch >= 1 && !this.stroke.kind && !this.playback && this.follow <= 0; }
+
+  /** 큐를 다른 손으로 바꿔 쥔다. 이번 샷에만 쓴다. */
+  swapHand(): void {
+    if (!this.settled) return;
+    this.left = !this.left;
+    this.wish = null;
+    this.updateLift();
+  }
+
+  /** 서기, 걸터앉기, 다리 걸치기 가운데 이 자리에서 되는 다음 자세로 바꾼다. */
+  swapBody(): void {
+    if (!this.settled || !this.nextBody) return;
+    this.wish = this.nextBody;
+    this.updateLift();
+  }
+
   rise(): void { this.standUp(); }
   chalkUp(): void { this.begin('chalk'); }
   taunt(): void { this.startTaunt(); }
@@ -651,6 +685,8 @@ export class Game {
     this.keys.add(e.code);
     if (e.repeat) return;
     if (e.code === 'KeyE') { if (this.mode === 'stance') this.standUp(); else this.address(); }
+    if (e.code === 'KeyX') this.swapHand();
+    if (e.code === 'KeyV') this.swapBody();
     if (e.code === 'KeyC') { this.side = this.top = 0; this.updateLift(); }
     if (e.code === 'KeyT') this.startTaunt();
     if (e.code === 'KeyQ') this.begin('chalk');
@@ -691,7 +727,8 @@ export class Game {
     this.aim = aim ?? Math.atan2(ball.y - this.at.y, ball.x - this.at.x);
     this.look = this.side = this.top = 0;
     this.miscue = false;
-    this.stand = null;
+    this.stand = this.wish = null;
+    this.left = this.settings.left;
     this.updateLift();
   }
 
@@ -708,7 +745,9 @@ export class Game {
 
   private updateLift(): void {
     this.lift = minCueLift(this.setup.table, this.balls, this.cue, { x: Math.cos(this.aim), y: Math.sin(this.aim) }, this.side, this.top);
-    this.stand = takeStance(this.setup.table, this.balls, this.cue, this.aim, this.lift, this.top, this.height, this.stand, true);
+    this.stand = takeStance(this.setup.table, this.balls, this.cue, this.aim, this.lift, this.top, this.height, this.stand, true, { left: this.left, body: this.wish });
+    const can = bodiesFor(this.setup.table, this.balls[this.cue], this.aim, this.lift, this.height, this.left), now = this.stand.body;
+    this.nextBody = [...BODIES, ...BODIES].slice(BODIES.indexOf(now) + 1).find(b => b !== now && can.includes(b)) ?? null;
   }
 
   private shoot(speed: number): void {
@@ -891,6 +930,8 @@ export class Game {
     this.height += (tall - this.height) * Math.min(1, dt * 6);
     if (Math.abs(tall - this.height) < 0.05) this.height = tall;
 
+    const goal = viewOf(this.stand?.body ?? 'stand', this.left), ease = Math.min(1, dt * 7);
+    for (const k of ['up', 'back', 'fov', 'roll'] as const) this.sight[k] += (goal[k] - this.sight[k]) * ease;
     const pose = this.pose(), view = this.playHaka(dt, pose);
     // 온라인에서는 다른 탭에 다녀온 시간만큼 건너뛰어 상대와 맞춘다
     if (this.playback) this.play(this.online ? gap / 1000 : dt, pose);
@@ -906,7 +947,7 @@ export class Game {
     } else this.scene.hideCue();
     this.scene.setBridge(this.mode === 'stance' ? this.stand : null, this.stancePoint, this.aim, this.lift, this.top, (this.crouch - 0.5) * 2, dt);
     const { act } = this;
-    this.scene.setChalk(act?.kind === 'chalk' ? act.time / CHALK_TIME : null);
+    this.scene.setChalk(act?.kind === 'chalk' ? act.time / CHALK_TIME : null, this.settings.left);
     this.scene.setDrink(act?.kind === 'beer' ? act.time / DRINK_TIME : null);
     this.scene.setHaze(this.playing ? haze(this.bodies[this.me].drunk, now / 1000) * BLUR : 0);
     this.scene.setGuide(this.mode === 'stance' && this.settings.guide && !this.match && !this.playback ? this.guideLine() : null);
@@ -941,8 +982,8 @@ export class Game {
 
   private control(dt: number): void {
     const held = (a: string, b: string) => Number(this.keys.has(a) || this.keys.has(b));
-    const forward = held('KeyW', 'ArrowUp') - held('KeyS', 'ArrowDown');
-    const right = held('KeyD', 'ArrowRight') - held('KeyA', 'ArrowLeft');
+    const forward = held('KeyW', 'ArrowUp') - held('KeyS', 'ArrowDown') + (this.mode === 'walk' ? this.stick.y : 0);
+    const right = held('KeyD', 'ArrowRight') - held('KeyA', 'ArrowLeft') + (this.mode === 'walk' ? this.stick.x : 0);
     if (this.act?.kind === 'haka' && (forward || right)) this.act = null;
     if (this.nudging && this.mode === 'stance') this.turnAim(this.nudging * NUDGE * dt, 0);
     if (this.route) {
@@ -967,7 +1008,7 @@ export class Game {
     const { height } = this;
     const stand = standingPose(this.at, this.yaw, this.pitch, height);
     if (this.crouch === 0) return stand;
-    return blendPose(stand, stancePose(this.stancePoint, this.aim, height, this.posture, this.lift, this.look), this.crouch);
+    return blendPose(stand, stancePose(this.stancePoint, this.aim, height, this.posture, this.lift, this.look, this.sight), this.crouch);
   }
 
   private play(dt: number, ear: Pose): void {
@@ -1010,7 +1051,7 @@ export class Game {
       side: round(this.side, 100), top: round(this.top, 100), lift: Math.round(this.lift * 180 / Math.PI),
       stroke: this.stroke.kind, strokeSpeed: round(this.stroke.speed, 10), lastSpeed: this.lastSpeed, miscue: this.miscue,
       canUndo: this.before !== null, act: this.act?.kind ?? null,
-      worn: this.bodies[this.me].worn, risk: Math.round(slipChance(this.bodies[this.me], this.side, this.top) * 100), drunk: Math.ceil(this.bodies[this.me].drunk), thirst: this.bodies[this.me].wait,
+      left: this.left, nextBody: this.nextBody, drunk: Math.ceil(this.bodies[this.me].drunk), thirst: this.bodies[this.me].wait,
       fridge: this.mode === 'walk' && atFridge(this.at),
       match: this.match, finishing: this.match !== null && this.match.winner === null && needsFinish(this.match), call: this.call,
       notice: this.notice(), canTaunt: this.mockable,

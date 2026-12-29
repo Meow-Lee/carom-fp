@@ -103,8 +103,6 @@ await withBrowser('chrome', '1280,900', host => withBrowser('edge', '1280,900', 
   await until(() => host.run(`!!document.querySelector('.talk')`));
   expect((await a.text()).includes('먼저 와서 기다려요') && (await a.text()).includes('반갑습니다'), '새로고침해도 채팅이 남는다');
   await a.press('경기장으로');
-  await a.sees('초크칠하세요');
-  expect(true, '새로고침해도 초크 상태가 남는다');
   for (const [name, p] of [['방장', host], ['손님', guest]] as const) { expect(p.errors.length === 0, `${name} 화면 오류 없음`); for (const e of p.errors) console.error(e); }
 }));
 await app.close();

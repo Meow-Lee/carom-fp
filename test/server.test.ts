@@ -17,7 +17,7 @@ import type { ClientMsg, RoomState, ServerMsg, ShotResult } from '../shared/prot
 import { SETUPS } from '../shared/setups.ts';
 
 const OPTIONS = { kind: 'three', seconds: 40, ranked: false, size: 2, team: false, rules: { finish: true, missPenalty: false } } as const;
-const POSE = { x: 0, y: -1.5, z: 1.6, yaw: 0, pitch: 0, fx: 0, fy: -1.5, cue: null, act: null };
+const POSE = { x: 0, y: -1.5, z: 1.6, yaw: 0, pitch: 0, fx: 0, fy: -1.5, cue: null, act: null, left: true };
 
 /** 가짜 연결. 받은 메시지를 모아 둔다. */
 function client(hub: Hub, ip = '1') {

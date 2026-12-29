@@ -1,28 +1,37 @@
-import { useRef, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
 import type { PointerEvent, ReactNode } from 'react';
 import type { Game, View } from '../game/game.ts';
 import type { NetView } from '../game/net.ts';
 import { CAN_FILL, filled, INSTALLED, TOUCH, watchFill } from '../game/touch.ts';
 
+/** 바꿀 자세의 이름 */
+export const BODY = { stand: '서서 치기', sit: '걸터앉기', leg: '다리 걸치기' } as const;
+export const other = (v: View) => v.left ? '오른손으로' : '왼손으로';
+
 /** 휴대폰에서 마우스와 키보드를 대신한다. 지금 할 수 있는 버튼만 보여 준다. */
 export function Touch({ game, view, n }: { game: Game; view: View; n: NetView }) {
   const { match } = view, over = match !== null && match.winner !== null, walking = view.mode === 'walk' && !view.act && !view.going;
   const rematch = over && (!view.online || (!n.closed && !n.room?.rematch[view.you]));
+  const roaming = view.mode === 'walk' && view.act !== 'haka' && !over && !view.typing;
   return (
     <>
       <Swipe game={game} />
+      {roaming && <Stick game={game} />}
       <button type="button" className="open" onClick={() => game.pause()}>메뉴</button>
       <FullIcon game={game} />
       {!view.typing && (
-        <div className="pads">
+        <div className={roaming ? 'pads beside' : 'pads'}>
           {rematch && <Pad main act={() => game.again()}>다시 대결</Pad>}
-          {walking && view.ready && <Pad main act={() => game.goHit()}>치러 가기</Pad>}
+          {walking && view.near && <Pad main act={() => game.lieDown()}>엎드리기</Pad>}
+          {walking && view.ready && <Pad main={!view.near} act={() => game.goHit()}>치러 가기</Pad>}
           {view.canTaunt && <Pad main act={() => game.taunt()}>세러머니</Pad>}
           {view.mode === 'stance' && !view.moving && (
             <>
               <Nudge game={game} way={-1} label="왼쪽으로 조금">◀</Nudge>
               <Nudge game={game} way={1} label="오른쪽으로 조금">▶</Nudge>
               <Pad act={() => game.rise()}>일어나기</Pad>
+              <Pad act={() => game.swapHand()}>{other(view)}</Pad>
+              {view.nextBody && <Pad act={() => game.swapBody()}>{BODY[view.nextBody]}</Pad>}
             </>
           )}
           {walking && !over && <Pad act={() => game.chalkUp()}>초크칠</Pad>}
@@ -96,6 +105,22 @@ function Swipe({ game }: { game: Game }) {
   };
   const up = (e: PointerEvent) => { if (last.current?.id === e.pointerId) last.current = null; };
   return <div className="swipe" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} />;
+}
+
+/** 걷기 조이스틱. 민 쪽으로, 많이 밀수록 빨리 걷는다. */
+function Stick({ game }: { game: Game }) {
+  const id = useRef<number | null>(null), knob = useRef<HTMLElement>(null);
+  // 걷다가 엎드리면 사라지므로 그때도 멈춘다
+  useEffect(() => () => game.stroll(0, 0), [game]);
+  const move = (e: PointerEvent) => {
+    if (id.current !== e.pointerId) return;
+    const r = e.currentTarget.getBoundingClientRect(), half = r.width / 2, x = (e.clientX - r.x - half) / (half * 0.7), y = (e.clientY - r.y - half) / (half * 0.7), k = 1 / Math.max(1, Math.hypot(x, y));
+    if (knob.current) knob.current.style.transform = `translate(${x * k * half * 0.6}px, ${y * k * half * 0.6}px)`;
+    if (Math.hypot(x, y) < 0.15) game.stroll(0, 0); else game.stroll(x * k, -y * k);
+  };
+  const down = (e: PointerEvent) => { if (id.current !== null) return; e.currentTarget.setPointerCapture(e.pointerId); id.current = e.pointerId; move(e); };
+  const up = (e: PointerEvent) => { if (id.current !== e.pointerId) return; id.current = null; if (knob.current) knob.current.style.transform = ''; game.stroll(0, 0); };
+  return <div className="stick" role="group" aria-label="걷기" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}><i ref={knob} /></div>;
 }
 
 /** 큐 자리. 아래로 당겼다가 위로 밀면 친다. 밀지 않고 떼면 그만둔다. */

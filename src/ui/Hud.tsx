@@ -1,4 +1,3 @@
-import { CHALK } from '../../shared/chalk.ts';
 import { CUE } from '../../shared/physics/constants.ts';
 import { useSyncExternalStore } from 'react';
 import type { Game, View } from '../game/game.ts';
@@ -7,7 +6,7 @@ import { Feed } from './Chat.tsx';
 import { answers, away, gone, SOON, Standing } from './Online.tsx';
 import { Result, Scoreboard } from './Scoreboard.tsx';
 import { SpinPad } from './SpinPad.tsx';
-import { Touch } from './Touch.tsx';
+import { BODY, other, Touch } from './Touch.tsx';
 import { TOUCH } from '../game/touch.ts';
 
 /** 버튼이 보이므로 키 이름 없이 알려 준다. */
@@ -38,7 +37,7 @@ function hint(v: View, n: NetView): string {
 
 function hintFor(v: View, n: NetView): string {
   if (v.act === 'beer') return '마시는 중';
-  if (v.fridge && v.match?.winner == null) return v.thirst ? `${v.thirst}번 더 친 뒤에 다시 마실 수 있습니다` : '1 맥주 마시기 (눈앞이 흐려지지만 삑사리가 줄어듭니다)';
+  if (v.fridge && v.match?.winner == null) return v.thirst ? `${v.thirst}번 더 친 뒤에 다시 마실 수 있습니다` : '1 맥주 마시기';
   if (v.online && v.match && n.room) {
     if (v.match.winner !== null) {
       if (n.closed) return `${gone(n.room)}  ·  Esc 메뉴`;
@@ -60,7 +59,7 @@ function hintFor(v: View, n: NetView): string {
   }
   if (v.stroke === 'practice') return '연습 스트로크';
   if (v.stroke) return '당겼다가 앞으로 밀어 치세요';
-  return '왼쪽 버튼을 누른 채 당겼다 밀기  ·  WASD 당점  ·  E 일어나기';
+  return `왼쪽 버튼을 누른 채 당겼다 밀기  ·  WASD 당점  ·  X ${other(v)}${v.nextBody ? `  ·  V ${BODY[v.nextBody]}` : ''}  ·  E 일어나기`;
 }
 
 export function Hud({ view, net, game }: { view: View; net: Net; game: Game }) {
@@ -95,22 +94,10 @@ export function Hud({ view, net, game }: { view: View; net: Net; game: Game }) {
             <meter min={0} max={CUE.maxSpeed} value={speed} />
           </div>
         )}
-        {!over && <Chalk view={view} />}
+        {!over && view.drunk > 0 && <span>취기 {view.drunk}초</span>}
         {view.mode === 'stance' && <SpinPad side={view.side} top={view.top} lift={view.lift} pick={TOUCH ? (side, top) => game.setTip(side, top) : undefined} />}
         {view.canUndo && !view.stroke && !TOUCH && <small>Z 되돌리기 · R 처음 배치</small>}
       </div>
-    </div>
-  );
-}
-
-/** 남은 초크와, 지금 당점으로 치면 삑사리가 날 확률 */
-function Chalk({ view }: { view: View }) {
-  const left = Math.max(0, CHALK.worst - view.worn), low = view.worn >= CHALK.safe;
-  return (
-    <div className={`chalk ${low ? 'low' : ''}`}>
-      {view.drunk > 0 && <span>취기 {view.drunk}초</span>}
-      <label>초크 <meter min={0} max={CHALK.worst} low={CHALK.worst - CHALK.safe - 2} high={CHALK.worst - CHALK.safe} optimum={CHALK.worst} value={left} /></label>
-      {low && <small>{view.mode === 'stance' ? `삑사리 확률 ${view.risk}%` : TOUCH ? '초크칠하세요' : 'Q를 눌러 초크칠하세요'}</small>}
     </div>
   );
 }

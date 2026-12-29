@@ -118,7 +118,7 @@ export class Scene {
     this.renderer.shadowMap.needsUpdate = true;
   }
 
-  setChalk(progress: number | null): void { this.chalk.update(progress); }
+  setChalk(progress: number | null, left: boolean): void { this.chalk.update(progress, left); }
 
   setDrink(progress: number | null): void { this.drink.update(progress); }
 
@@ -142,7 +142,7 @@ export class Scene {
 
   setCamera(p: Pose): void {
     toThree(p.x, p.y, p.z, this.camera.position);
-    this.camera.rotation.set(p.pitch, p.yaw - Math.PI / 2, 0);
+    this.camera.rotation.set(p.pitch, p.yaw - Math.PI / 2, p.roll ?? 0);
     this.camera.updateMatrixWorld();
     if (this.camera.fov !== p.fov) { this.camera.fov = p.fov; this.camera.updateProjectionMatrix(); }
   }
@@ -238,7 +238,7 @@ export class Scene {
       cue.position.copy(tip);
       cue.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), toButt);
       avatar.fit(tip, toButt);
-      label.update(avatar.crown, this.camera, alpha, dt);
+      label.update(avatar.crown(dt), this.camera, alpha, dt);
       this.renderer.shadowMap.needsUpdate = true;
     }
   }

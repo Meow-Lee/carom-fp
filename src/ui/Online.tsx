@@ -120,7 +120,7 @@ function Create({ game, net, view, nick, owner }: { game: Game; net: Net; view: 
     <form onSubmit={e => { e.preventDefault(); net.send({ type: 'create', options, target: Math.max(min, settings.target[kind]), height: settings.height }); }}>
       <Choice label="종목" value={kind} options={{ three: SETUPS.three.name, four: SETUPS.four.name }} onChange={k => game.change({ kind: k })} />
       <Choice label="경기 종류" value={ranked ? 'ranked' : 'free'} options={{ free: '자유 경기', ranked: '공식 경기' }} onChange={v => game.change({ ranked: v === 'ranked' })} />
-      {ranked && <small>순위에 반영됩니다. 1:1로만 하고, 둘의 목표 점수가 같고, 구경꾼이 난입하지 않습니다.{kind === 'four' && ' 마지막은 3쿠션으로 끝냅니다.'}</small>}
+      {ranked && <small>순위에 반영됩니다. 1:1로만 하고, 둘의 목표 점수가 같습니다.{kind === 'four' && ' 마지막은 3쿠션으로 끝냅니다.'}</small>}
       {!ranked && <SizeChoice settings={settings} change={p => game.change(p)} />}
       <BodyFields settings={settings} kind={kind} min={min} target change={p => game.change(p)} />
       <Choice label="샷 제한 시간" value={String(options.seconds)} options={Object.fromEntries(SHOT_SECONDS.filter(s => s || !ranked).map(s => [String(s), s ? `${s}초` : '없음']))} onChange={s => game.change({ seconds: Number(s) })} />

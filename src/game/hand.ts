@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { toThree } from './coords.ts';
 import type { Stand } from './bridge.ts';
-import { Rest } from './rest.ts';
 import { ease, limb, skinMaterial, sleeveMaterial } from './shapes.ts';
 import type { P3 } from './shapes.ts';
 
@@ -9,38 +8,40 @@ type Finger = readonly [P3, P3, P3, number];
 /** 손 모양에서 큐가 얹히는 높이(m) */
 const SEAT = { open: 0.036, high: 0.088 };
 
-/** 내가 엎드렸을 때 보이는, 큐를 받치는 왼손. 원점은 큐 바로 아래 바닥이고 -z가 치는 쪽이다. */
+/** 내가 엎드렸을 때 보이는, 큐를 받치는 손. 왼손 모양이고 왼손으로 칠 때는 뒤집는다. 원점은 큐 바로 아래 바닥이고 -z가 치는 쪽이다. */
 export class BridgeView {
   readonly group = new THREE.Group();
   private readonly shapes = { open: buildOpen(), high: buildHigh() };
-  private readonly rest = new Rest();
   private readonly hand = new THREE.Group();
   /** 부드럽게 옮기는 자리 */
   private at: { hand: number; under: number } | null = null;
+  /** 보이는 손과, 손을 바꿀 때 빠졌다 들어오는 정도 */
+  private left = false;
+  private inside = 1;
 
   constructor() {
     this.hand.add(this.shapes.open, this.shapes.high);
-    this.group.add(this.hand, this.rest.group);
+    this.group.add(this.hand);
     this.group.visible = false;
   }
 
   /** shown은 손이 자리로 들어온 정도 0~1. height는 천에서 큐 중심까지의 높이를 거리로 구하는 식이다. */
   update(s: Stand | null, ball: { x: number; y: number }, yaw: number, height: (back: number) => number, table: number, shown: number, dt: number): boolean {
     this.group.visible = s !== null && shown > 0;
-    if (!s || !this.group.visible) { this.at = null; return false; }
+    if (!s || !this.group.visible) { this.at = null; this.inside = 1; this.left = !!s?.left; return false; }
+    this.inside = Math.max(0, Math.min(1, this.inside + (this.left === s.left ? dt : -dt) / 0.16));
+    if (this.inside === 0) this.left = s.left;
+    shown *= ease(this.inside);
     const k = this.at ? 1 - Math.exp(-dt * 12) : 1, from = this.at ?? s;
     const at = this.at = { hand: from.hand + (s.hand - from.hand) * k, under: from.under + (s.under - from.under) * k };
-    const cos = Math.cos(yaw), sin = Math.sin(yaw), rest = s.bridge === 'rest', high = s.bridge === 'high';
+    const cos = Math.cos(yaw), sin = Math.sin(yaw), high = s.bridge === 'high';
     const spot = toThree(ball.x - cos * at.hand, ball.y - sin * at.hand, at.under);
     const seat = Math.max(0.012, table + height(at.hand) - at.under - 0.008);
-    this.hand.visible = !rest;
-    this.rest.show(rest ? 1 : 0);
-    if (rest) { this.rest.place(spot, spot.clone().add(toThree(-cos - sin * 0.12, -sin + cos * 0.12, 0.05))); return true; }
     this.shapes.open.visible = !high;
     this.shapes.high.visible = high;
     this.hand.position.copy(spot).add(new THREE.Vector3(0, (1 - ease(shown)) * 0.12, 0)).addScaledVector(toThree(-cos, -sin, 0), (1 - ease(shown)) * 0.3);
     this.hand.rotation.y = yaw - Math.PI / 2;
-    this.hand.scale.set(1, Math.max(0.5, Math.min(1.8, seat / (high ? SEAT.high : SEAT.open))), 1);
+    this.hand.scale.set(this.left ? -1 : 1, Math.max(0.5, Math.min(1.8, seat / (high ? SEAT.high : SEAT.open))), 1);
     return true;
   }
 }

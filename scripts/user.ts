@@ -65,7 +65,7 @@ export function user({ send, run }: Page, shots?: string) {
     /** 설정을 저장한 채로 시작 화면을 열고 사람 모델을 다 읽을 때까지 기다린다. */
     open: async (url: string, settings: object) => {
       await send('Page.navigate', { url });
-      await until(() => run(`!!document.querySelector('.menu')`));
+      await until(() => run(`!!document.querySelector('.menu')`), 25); // 여러 검사를 함께 돌리면 오래 걸린다
       await run(`localStorage['carom.settings'] = ${JSON.stringify(JSON.stringify(settings))}`);
       await send('Page.reload');
       await wait(300);

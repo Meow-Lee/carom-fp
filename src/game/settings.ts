@@ -10,6 +10,8 @@ export interface Settings {
   kind: GameKind;
   /** 키(cm). 시점에만 쓰고 공의 움직임에는 영향이 없다. */
   height: number;
+  /** 주로 큐를 쥐는 손 */
+  left: boolean;
   /** 종목별 목표: 성공 횟수. 4구 화면에는 10을 곱해 보여 준다. */
   target: Record<GameKind, number>;
   /** AI 상대의 실력 */
@@ -43,6 +45,7 @@ export function loadSettings(): Settings {
     mode: s.mode === 'ai' || s.mode === 'online' ? s.mode : 'practice',
     kind: s.kind === 'four' ? 'four' : 'three',
     height: typeof height === 'number' ? clampHeight(height) : HEIGHT.initial,
+    left: s.left === true,
     target: { three: clampTarget(num(target?.three, 1, 100, 10)), four: clampTarget(num(target?.four, 1, 100, 10)) },
     level: LEVELS.includes(s.level) ? s.level : 'normal',
     size: s.size === 3 || s.size === 4 ? s.size : 2,

@@ -32,11 +32,14 @@ export class ChalkView {
   }
 
   /** progress는 0에서 1. null이면 숨긴다. */
-  update(progress: number | null): void {
+  update(progress: number | null, left = false): void {
     this.group.visible = progress !== null;
     if (progress === null) return;
     const shown = Math.min(ease(progress / 0.18), ease((1 - progress) / 0.16));
     this.group.position.set(-0.03, -0.02 - 0.42 * (1 - shown), -0.42);
+    // 왼손잡이는 큐를 오른손에 세우고 왼손으로 문지른다
+    this.group.scale.x = left ? -1 : 1;
+    if (left) this.group.position.x = 0.03;
 
     // 문지르는 동안 손목을 좌우로 비틀고, 초크를 팁에 조금씩 눌렀다 뗀다
     const rub = Math.min(1, Math.max(0, (progress - 0.2) / 0.6)), wave = rub * CHALK_STROKES * Math.PI * 2;

@@ -47,7 +47,7 @@ async function phone(page: Page, width: number, height: number) {
 }
 /** 버튼과 글이 화면 밖으로 나가거나 서로 겹치는 것을 찾는다. */
 const overlaps = (page: Page) => page.run(`{
-  const boxes = [...document.querySelectorAll('.hud :is(button, .cue, .spin, .score, .clock, .call, .hint)')].filter(e => e.checkVisibility() && (e.innerText?.trim() !== '' || e.ariaLabel)).map(e => [e.className || e.textContent || e.ariaLabel, e.getBoundingClientRect()]);
+  const boxes = [...document.querySelectorAll('.hud :is(button, .cue, .stick, .spin, .score, .clock, .call, .hint)')].filter(e => e.checkVisibility() && (e.innerText?.trim() !== '' || e.ariaLabel)).map(e => [e.className || e.textContent || e.ariaLabel, e.getBoundingClientRect()]);
   const out = boxes.filter(([, r]) => r.left < 0 || r.top < 0 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1).map(([n]) => n + ' 밖');
   for (const [i, [a, p]] of boxes.entries()) for (const [b, q] of boxes.slice(i + 1)) if (Math.min(p.right, q.right) - Math.max(p.left, q.left) > 2 && Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) > 2) out.push(a + ' × ' + b);
   out.join(', ')
@@ -58,6 +58,7 @@ const alone = withBrowser('chrome', '1000,800', async page => {
   await p.open(app.url, { kind: 'three' });
   await p.capture('touch-menu');
   expect(!(await p.text()).includes('WASD') && (await p.text()).includes('화면 밀기'), '메뉴에 손동작을 알려 준다');
+  expect(!/삑사리|난입/.test(await p.text()), '메뉴에서 돌발 상황을 미리 알려 주지 않는다');
   const full = (on: boolean) => until(() => page.run(`!!document.fullscreenElement === ${on}`));
   await p.tap('전체 화면'); await full(true);
   await p.tap('전체 화면 끄기'); await full(false);
@@ -72,6 +73,23 @@ const alone = withBrowser('chrome', '1000,800', async page => {
   expect(true, '경기 화면에서도 전체 화면을 켜고 끈다');
   await clean('서 있을 때');
   await p.capture('touch-walk');
+  // 조이스틱으로 공 가까이 걸어가 그 자리에서 엎드린다
+  const stick = await p.box(`document.querySelector('.stick')`), cx = stick.x + stick.w / 2, cy = stick.y + stick.h / 2;
+  await page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: cx, y: cy }] });
+  await page.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: cx, y: cy - 50 }] });
+  await until(() => page.run(`!!(${p.button('엎드리기')})`), 6);
+  await page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await clean('공 가까이');
+  await p.tap('엎드리기');
+  await p.sees('일어나기', 8); await wait(600);
+  await p.tap('왼손으로');
+  await until(() => page.run(`!!(${p.button('오른손으로')})`));
+  await wait(500);
+  await clean('왼손');
+  await p.capture('touch-left');
+  await p.tap('일어나기');
+  await until(() => page.run(`!!document.querySelector('.stick')`));
+  expect(true, '걸어 다니다 그 자리에서 엎드리고, 손을 바꾼다');
   await p.tap('치러 가기');
   await p.sees('일어나기', 8);
   await wait(600);
@@ -188,7 +206,8 @@ const together = live ? null : withBrowser('chrome', '1000,800', mobile => withB
   for (const page of [mobile, desk]) { for (const e of page.errors) console.error(e); expect(page.errors.length === 0, '온라인 화면 오류 없음'); }
   await desk.run('document.exitPointerLock()');
   await d.press('받은 의견 보기');
-  await d.sees('큐가 조금 짧아요', 30);
+  // 의견은 옆에서 따로 보내므로 올 때까지 새로 고친다
+  await until(async () => { if ((await d.text()).includes('큐가 조금 짧아요')) return true; await d.press('새로 고침'); return false; }, 40);
   await d.capture('inbox');
   expect((await d.text()).includes('닉네임 없음 · 휴대폰') && !(await mobile.run(`document.body.innerText`) as string).includes('받은 의견'), '받은 의견은 주인에게만 보인다');
   for (const o of others) o.close();

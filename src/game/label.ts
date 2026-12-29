@@ -2,8 +2,6 @@ import * as THREE from 'three';
 
 const FONT = "system-ui, 'Malgun Gothic', sans-serif";
 const W = 512, H = 256, NAME = 34, SAY = 32, WIDE = 440, LINES = 4;
-/** 화면 위쪽의 점수판을 피해 그림이 올라갈 수 있는 끝(화면 가운데 0, 맨 위 1)과, 이보다 더 끌어내리지 않는 거리 */
-const CEILING = 0.72, PULL = 0.6;
 /** 말풍선이 떠 있는 시간(초) */
 const STAY = 7;
 
@@ -15,9 +13,6 @@ export class Label {
   private name = '';
   private text = '';
   private left = 0;
-  /** 그림에서 실제로 쓰는 높이(0~1) */
-  private used = 0;
-  private readonly eye = new THREE.Vector3();
 
   constructor() {
     this.texture.colorSpace = THREE.SRGBColorSpace;
@@ -40,9 +35,6 @@ export class Label {
     // 화면 높이의 1/5을 그림 한 장의 높이로 쓴다
     const h = 0.2 * 2 * Math.tan(camera.fov * Math.PI / 360) * Math.max(0.8, crown.distanceTo(camera.position));
     this.sprite.scale.set(h * W / H, h, 1);
-    this.eye.copy(crown).applyMatrix4(camera.matrixWorldInverse);
-    const half = -this.eye.z * Math.tan(camera.fov * Math.PI / 360), over = (this.eye.y + h * this.used) / Math.max(0.01, half) - CEILING;
-    if (over > 0 && over < PULL) this.sprite.position.addScaledVector(this.eye.set(0, 1, 0).transformDirection(camera.matrixWorld), -over * half);
     this.sprite.material.opacity = alpha;
   }
 
@@ -58,11 +50,9 @@ export class Label {
     c.fillStyle = '#fff';
     c.strokeText(this.name, W / 2, H - NAME / 2);
     c.fillText(this.name, W / 2, H - NAME / 2);
-    this.used = NAME / H;
     if (this.text) {
       c.font = `${SAY - 7}px ${FONT}`;
       const lines = wrap(c, this.text), w = Math.max(...lines.map(l => c.measureText(l).width)) + 32, h = lines.length * SAY + 16, bottom = H - NAME - 12;
-      this.used = (H - bottom + h) / H;
       c.fillStyle = '#f6f3ea';
       c.beginPath();
       c.roundRect((W - w) / 2, bottom - h, w, h, 12);

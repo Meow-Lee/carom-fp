@@ -36,7 +36,7 @@ const drinking = withBrowser('chrome', '1600,1000', async page => {
   await until(async () => (await blur()) === '');
   expect(true, '흐려졌다가 다시 또렷해진다');
 
-  // 초크: 거르고 회전을 주면 삑사리가 나고, 칠하면 게이지가 다시 찬다
+  // 초크: 거르고 회전을 주면 삑사리가 나고, 칠하면 다시 안전하다
   await open(app.url, { kind: 'three' });
   await run('Math.random = () => 0.05');
   await enter();
@@ -48,15 +48,16 @@ const drinking = withBrowser('chrome', '1600,1000', async page => {
     await wait(550);
     await turn(i % 2 ? -1400 : 1400); // 공이 멀리 가지 않게 옆으로 친다
     await hold('KeyD', 1100);
-    if (i === 3) { await capture('chalk-low'); expect(/삑사리 확률 \d+%/.test(await text()), `확률이 보인다: ${await text()}`); }
+    if (i === 3) { await capture('chalk-low'); expect(!/확률|%|초크칠하세요/.test(await text()), `초크 상태는 알려 주지 않는다: ${await text()}`); }
     await stroke(4);
     said.push((await text()).includes('삑사리!') ? '삑사리' : '정상');
   }
   await sees('E 엎드리기');
   expect(said.slice(0, 2).join() === '정상,정상' && said[3] === '삑사리', `초크칠을 거르고 회전을 줌: ${said}`);
-  expect((await text()).includes('초크칠하세요'), `초크칠 전: ${await text()}`);
   await hold('KeyQ');
-  await until(async () => !(await text()).includes('초크칠하세요'));
+  await wait(2400);
+  await hold('KeyE'); await wait(550); await turn(1400); await hold('KeyD', 1100); await stroke(4);
+  expect(!(await text()).includes('삑사리!'), `초크칠한 뒤: ${await text()}`);
   expect(true, '초크칠하면 다시 안전하다');
   for (const e of errors) console.error(e);
   expect(errors.length === 0, '오류 없음');
@@ -83,7 +84,13 @@ const party = withBrowser('edge', '1600,1000', async page => {
   }
   await wait(500); // 친 뒤 저절로 일어난다
   await turn(-150);
-  await sees('난입!').catch(async e => { await capture('raid-missing'); console.error(await text()); throw e; });
+  // 약하게 나가 구경꾼이 닿을 공이 없으면 난입하지 않는다. 그때는 되돌리고 다시 친다
+  for (let i = 0; !await sees('난입!').then(() => true, () => false); i++) {
+    console.log(`  난입하지 않음: ${await text()}`);
+    if (i === 2) { await capture('raid-missing'); throw new Error('세 번 쳐도 난입하지 않는다'); }
+    await turn(150);
+    await hold('KeyZ'); await wait(100); await hold('KeyE'); await wait(550); await stroke(55); await wait(500); await turn(-150);
+  }
   await wait(450);
   await capture('raid');
   await wait(900);

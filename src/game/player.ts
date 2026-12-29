@@ -1,6 +1,7 @@
 import type { Point } from '../../shared/physics/ball.ts';
 import type { Table } from '../../shared/physics/constants.ts';
 import { HEIGHT_RANGE } from '../../shared/protocol.ts';
+import type { Body } from '../../shared/protocol.ts';
 
 // 좌표는 물리와 같다: x, y는 바닥 평면, z는 높이. yaw는 +x에서 반시계 방향, 단위는 m와 라디안.
 
@@ -29,7 +30,20 @@ const WALK_SPEED = 1.8;
 /** 엎드렸을 때 눈의 위치: 키 1에 대한 비율 (큐볼 뒤로, 천 위로) */
 const STANCE_BACK = 0.38, STANCE_UP = 0.2;
 
-export interface Pose { x: number; y: number; z: number; yaw: number; pitch: number; fov: number }
+/** roll은 고개를 기울인 각도(왼쪽이 +) */
+export interface Pose { x: number; y: number; z: number; yaw: number; pitch: number; fov: number; roll?: number }
+
+/** 자세마다 다른 시야. up과 back은 서서 엎드렸을 때에 대한 눈의 높이와 거리의 배수다. 눈은 늘 큐의 연장선 위에 있다. */
+export interface View { up: number; back: number; fov: number; roll: number }
+export const VIEWS: Record<Body, View> = {
+  stand: { up: 1, back: 1, fov: 50, roll: 0 },
+  // 상체를 세우고 앉아 테이블을 넓게 내려다본다
+  sit: { up: 1.45, back: 1.1, fov: 55, roll: 0.045 },
+  // 몸을 테이블에 붙여 낮고 가깝게 본다
+  leg: { up: 0.85, back: 0.9, fov: 47, roll: 0.03 },
+};
+/** 고개는 큐를 쥔 손 쪽으로 기운다 */
+export const viewOf = (body: Body, left: boolean): View => { const v = VIEWS[body]; return left ? v : { ...v, roll: -v.roll }; };
 
 /** 입력이 비었거나 범위를 벗어나도 쓸 수 있는 키로 바꾼다. */
 export function clampHeight(cm: number): number {
@@ -48,24 +62,25 @@ export const stanceUp = (h: number, posture: number, lift: number) => Math.max(h
 
 /**
  * 엎드려 겨냥할 때의 시점. 키가 클수록 눈이 더 높고 더 뒤에 있다.
- * posture는 상체를 세운 정도(1이 기본), lift는 큐 각도다. 눈은 늘 큐보다 위에 둔다.
+ * posture는 상체를 세운 정도(1이 기본), lift는 큐 각도, view는 자세에 따른 시야다. 눈은 늘 큐보다 위에 둔다.
  */
-export function stancePose(ball: Point, yaw: number, cm: number, posture: number, lift: number, look: number): Pose {
-  const back = cm / 100 * STANCE_BACK, up = stanceUp(cm / 100, posture, lift);
+export function stancePose(ball: Point, yaw: number, cm: number, posture: number, lift: number, look: number, view: View = VIEWS.stand): Pose {
+  const back = cm / 100 * STANCE_BACK * view.back, up = Math.max(stanceUp(cm / 100, posture * view.up, lift), back * Math.tan(lift) + 0.14);
   return {
     x: ball.x - Math.cos(yaw) * back,
     y: ball.y - Math.sin(yaw) * back,
     z: TABLE_HEIGHT + up,
     yaw,
     pitch: -Math.atan2(up, back + 0.7) + look, // 큐볼 0.7m 앞을 본다
-    fov: 50,
+    fov: view.fov,
+    roll: view.roll,
   };
 }
 
 export function blendPose(a: Pose, b: Pose, t: number): Pose {
   const k = t * t * (3 - 2 * t), mix = (p: number, q: number) => p + (q - p) * k;
   const turn = Math.atan2(Math.sin(b.yaw - a.yaw), Math.cos(b.yaw - a.yaw));
-  return { x: mix(a.x, b.x), y: mix(a.y, b.y), z: mix(a.z, b.z), yaw: a.yaw + turn * k, pitch: mix(a.pitch, b.pitch), fov: mix(a.fov, b.fov) };
+  return { x: mix(a.x, b.x), y: mix(a.y, b.y), z: mix(a.z, b.z), yaw: a.yaw + turn * k, pitch: mix(a.pitch, b.pitch), fov: mix(a.fov, b.fov), roll: mix(a.roll ?? 0, b.roll ?? 0) };
 }
 
 /** 몸이 들어갈 수 없는 영역의 절반 크기 */
