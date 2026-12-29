@@ -4,7 +4,14 @@ const portrait = matchMedia('(orientation: portrait)');
 /** 휴대폰을 세로로 들어 칠 수 없는 상태 */
 export const upright = () => TOUCH && portrait.matches;
 
-/** 시작 버튼을 누른 순간에만 할 수 있다. 아이폰처럼 지원하지 않는 곳에서는 그대로 둔다. */
+/** 홈 화면에 추가한 아이콘으로 열어 주소창이 없는 상태. 전체 화면이 되면 값이 바뀌므로 열 때 한 번만 본다 */
+export const INSTALLED = matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches;
+/** 버튼으로 전체 화면을 켤 수 있는 브라우저 */
+export const CAN_FILL = document.fullscreenEnabled === true;
+export const filled = () => document.fullscreenElement !== null;
+export const watchFill = (f: () => void) => { document.addEventListener('fullscreenchange', f); return () => document.removeEventListener('fullscreenchange', f); };
+
+/** 버튼을 누른 순간에만 할 수 있다. 아이폰처럼 지원하지 않는 곳에서는 그대로 둔다. */
 export async function fillScreen(): Promise<void> {
   try {
     if (!document.fullscreenElement) await document.documentElement.requestFullscreen({ navigationUI: 'hide' });

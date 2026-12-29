@@ -14,6 +14,7 @@ import { Choice, NumberField, Slider } from './fields.tsx';
 import { Feedback } from './Feedback.tsx';
 import { Online } from './Online.tsx';
 import { Result, Scoreboard } from './Scoreboard.tsx';
+import { FullScreen } from './Touch.tsx';
 
 export function Menu({ game, net, view }: { game: Game; net: Net; view: View }) {
   const { settings, match } = view;
@@ -32,6 +33,7 @@ export function Menu({ game, net, view }: { game: Game; net: Net; view: View }) 
     <div className="menu">
       <h1>1인칭 당구</h1>
       {view.software && !TOUCH && <SlowNotice />}
+      <FullScreen game={game} />
       {settings.mode === 'online' ? <Online game={game} net={net} view={view} enter={() => void start()} /> : (
       <form onSubmit={e => { e.preventDefault(); submit(); }}>
       {match ? (

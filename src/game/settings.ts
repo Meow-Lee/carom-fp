@@ -25,6 +25,8 @@ export interface Settings {
   quality: 'auto' | 'high' | 'low';
   volume: number;
   guide: boolean;
+  /** 휴대폰에서 시작할 때 전체 화면으로 바꾼다 */
+  full: boolean;
 }
 
 export const clampTarget = (v: number) => Math.round(Math.min(TARGET.max, Math.max(TARGET.min, v)));
@@ -51,6 +53,7 @@ export function loadSettings(): Settings {
     quality: s.quality === 'high' || s.quality === 'low' ? s.quality : 'auto',
     volume: num(s.volume, 0, 1, 0.7),
     guide: s.guide === true,
+    full: s.full !== false,
   };
 }
 

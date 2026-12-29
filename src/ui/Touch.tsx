@@ -1,7 +1,8 @@
-import { useRef } from 'react';
+import { useRef, useSyncExternalStore } from 'react';
 import type { PointerEvent, ReactNode } from 'react';
 import type { Game, View } from '../game/game.ts';
 import type { NetView } from '../game/net.ts';
+import { CAN_FILL, filled, INSTALLED, TOUCH, watchFill } from '../game/touch.ts';
 
 /** 휴대폰에서 마우스와 키보드를 대신한다. 지금 할 수 있는 버튼만 보여 준다. */
 export function Touch({ game, view, n }: { game: Game; view: View; n: NetView }) {
@@ -11,6 +12,7 @@ export function Touch({ game, view, n }: { game: Game; view: View; n: NetView })
     <>
       <Swipe game={game} />
       <button type="button" className="open" onClick={() => game.pause()}>메뉴</button>
+      <FullIcon game={game} />
       {!view.typing && (
         <div className="pads">
           {rematch && <Pad main act={() => game.again()}>다시 대결</Pad>}
@@ -41,6 +43,31 @@ export function Touch({ game, view, n }: { game: Game; view: View; n: NetView })
         <button type="button" onClick={() => game.pause()}>메뉴</button>
       </div>
     </>
+  );
+}
+
+/** 경기 화면의 작은 전체 화면 버튼 */
+function FullIcon({ game }: { game: Game }) {
+  const on = useSyncExternalStore(watchFill, filled);
+  if (!CAN_FILL || INSTALLED) return null;
+  return (
+    <button type="button" className="full" aria-label={on ? '전체 화면 끄기' : '전체 화면'} onClick={() => game.toggleFull()}>
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true"><path d={on ? 'M9 3v6H3M15 3v6h6M9 21v-6H3M15 21v-6h6' : 'M3 9V3h6M21 9V3h-6M3 15v6h6M21 15v6h-6'} /></svg>
+    </button>
+  );
+}
+
+/** 메뉴의 전체 화면 버튼. 버튼으로 켤 수 없는 브라우저에는 다른 방법을 알려 준다. */
+export function FullScreen({ game }: { game: Game }) {
+  const on = useSyncExternalStore(watchFill, filled);
+  if (!TOUCH || INSTALLED) return null;
+  if (CAN_FILL) return <button type="button" className="plain" onClick={() => game.toggleFull()}>{on ? '전체 화면 끄기' : '전체 화면'}</button>;
+  return (
+    <details>
+      <summary>전체 화면으로 하려면</summary>
+      <p className="plain">이 브라우저에서는 버튼으로 켤 수 없습니다. 아이폰은 Safari의 <b>공유</b> 버튼에서 <b>홈 화면에 추가</b>를 고른 뒤, 새로 생긴 아이콘으로 여세요. 쓰던 닉네임은 복구 코드로 이어서 쓸 수 있습니다.</p>
+      <p className="plain">카카오톡 같은 앱 안에서 열었다면 Chrome이나 Safari로 다시 여세요.</p>
+    </details>
   );
 }
 

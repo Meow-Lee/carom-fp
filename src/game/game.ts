@@ -40,7 +40,7 @@ import type { Settings } from './settings.ts';
 import { Route } from './route.ts';
 import { Stroke } from './stroke.ts';
 import { aimGain, cuePixels, LOOK, NUDGE } from './swipe.ts';
-import { Awake, fillScreen, TOUCH, upright } from './touch.ts';
+import { Awake, filled, fillScreen, TOUCH, upright } from './touch.ts';
 
 /** 이 거리 안이면 엎드릴 수 있다(m) */
 const REACH = 1.7;
@@ -281,7 +281,7 @@ export class Game {
     if (TOUCH) {
       this.playing = true;
       this.awake.set(true);
-      void fillScreen();
+      if (this.settings.full) void fillScreen();
       return this.publish();
     }
     try {
@@ -291,6 +291,13 @@ export class Game {
       if (!(e instanceof DOMException) || e.name !== 'NotSupportedError') throw e;
       await this.canvas.requestPointerLock();
     }
+  }
+
+  /** 전체 화면을 켜거나 끈다. 끄면 다음에 시작할 때도 켜지 않는다. */
+  toggleFull(): void {
+    const full = !filled();
+    this.change({ full });
+    if (full) void fillScreen(); else void document.exitFullscreen();
   }
 
   /** 메뉴를 연다. */

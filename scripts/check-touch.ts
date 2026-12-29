@@ -22,7 +22,7 @@ async function phone(page: Page, width: number, height: number) {
   await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
   const touch = (type: string, points: { x: number; y: number }[]) => send('Input.dispatchTouchEvent', { type, touchPoints: points });
   const box = (what: string): Promise<{ x: number; y: number; w: number; h: number }> => until(() => run(`{ const e = ${what}; if (e) { if (e.closest('.menu')) e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); ({ x: r.x, y: r.y, w: r.width, h: r.height }) } }`));
-  const button = (label: string) => `[...document.querySelectorAll('button')].find(b => b.textContent === '${label}' && b.checkVisibility())`;
+  const button = (label: string) => `[...document.querySelectorAll('button')].find(b => (b.textContent || b.ariaLabel) === '${label}' && b.checkVisibility())`;
   return {
     ...u, hold, box, button,
     tap: async (label: string) => { const b = await box(button(label)), p = [{ x: b.x + b.w / 2, y: b.y + b.h / 2 }]; await touch('touchStart', p); await touch('touchEnd', []); },
@@ -47,7 +47,7 @@ async function phone(page: Page, width: number, height: number) {
 }
 /** 버튼과 글이 화면 밖으로 나가거나 서로 겹치는 것을 찾는다. */
 const overlaps = (page: Page) => page.run(`{
-  const boxes = [...document.querySelectorAll('.hud :is(button, .cue, .spin, .score, .clock, .call, .hint)')].filter(e => e.checkVisibility() && e.innerText?.trim() !== '').map(e => [e.className || e.textContent, e.getBoundingClientRect()]);
+  const boxes = [...document.querySelectorAll('.hud :is(button, .cue, .spin, .score, .clock, .call, .hint)')].filter(e => e.checkVisibility() && (e.innerText?.trim() !== '' || e.ariaLabel)).map(e => [e.className || e.textContent || e.ariaLabel, e.getBoundingClientRect()]);
   const out = boxes.filter(([, r]) => r.left < 0 || r.top < 0 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1).map(([n]) => n + ' 밖');
   for (const [i, [a, p]] of boxes.entries()) for (const [b, q] of boxes.slice(i + 1)) if (Math.min(p.right, q.right) - Math.max(p.left, q.left) > 2 && Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) > 2) out.push(a + ' × ' + b);
   out.join(', ')
@@ -58,8 +58,18 @@ const alone = withBrowser('chrome', '1000,800', async page => {
   await p.open(app.url, { kind: 'three' });
   await p.capture('touch-menu');
   expect(!(await p.text()).includes('WASD') && (await p.text()).includes('화면 밀기'), '메뉴에 손동작을 알려 준다');
+  const full = (on: boolean) => until(() => page.run(`!!document.fullscreenElement === ${on}`));
+  await p.tap('전체 화면'); await full(true);
+  await p.tap('전체 화면 끄기'); await full(false);
   await p.tap('연습 시작');
   await p.sees('흰 공을 칠 차례');
+  await wait(500);
+  expect(!await page.run('!!document.fullscreenElement'), '전체 화면을 끄면 시작할 때도 켜지 않는다');
+  await p.tap('전체 화면'); await full(true);
+  await p.capture('touch-full');
+  await p.tap('메뉴'); await p.tap('연습 시작'); await p.sees('흰 공을 칠 차례'); await full(true);
+  await p.tap('전체 화면 끄기'); await full(false);
+  expect(true, '경기 화면에서도 전체 화면을 켜고 끈다');
   await clean('서 있을 때');
   await p.capture('touch-walk');
   await p.tap('치러 가기');

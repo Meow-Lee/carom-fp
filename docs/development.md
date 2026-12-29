@@ -31,7 +31,7 @@ npm run check:four     # 네 브라우저로 4인 개인전, 도중에 빠지기
 - `shared/physics`는 서버와 브라우저가 함께 쓴다. 양쪽 결과가 끝자리까지 같아야 하므로 `Math.sqrt`, `min`, `max`, `abs` 외의 `Math` 함수는 쓰지 않는다.
 - 조정할 계수는 `shared/physics/constants.ts`에 모여 있다. 바꾸면 `test/golden.ts`의 `EXPECTED`도 새 값으로 고친다.
 - 플레이어의 키(120~210cm)는 `src/game/player.ts`에서 눈높이로 바뀐다. 시점에만 쓰고 물리에는 넣지 않는다.
-- 휴대폰 조작은 `src/ui/Touch.tsx`(버튼과 큐 자리), `src/game/swipe.ts`(손놀림을 겨냥과 세기로 바꾸는 값), `src/game/touch.ts`(전체 화면, 화면 꺼짐 방지)에 있다. 주된 입력이 손가락인 기기(`pointer: coarse`)에서만 켜진다. 겨냥 속도나 세기가 맞지 않으면 `swipe.ts`의 값을 고친다.
+- 휴대폰 조작은 `src/ui/Touch.tsx`(버튼과 큐 자리), `src/game/swipe.ts`(손놀림을 겨냥과 세기로 바꾸는 값), `src/game/touch.ts`(전체 화면, 화면 꺼짐 방지)에 있다. 전체 화면을 버튼으로 켤 수 없는 브라우저에서는 홈 화면에 추가하는 방법을 안내하고, 그렇게 연 화면의 모양은 `public/app.webmanifest`가 정한다. 주된 입력이 손가락인 기기(`pointer: coarse`)에서만 켜진다. 겨냥 속도나 세기가 맞지 않으면 `swipe.ts`의 값을 고친다.
 - 의견은 `server/feedback.ts`가 DB에 최근 1000개까지 저장한다. 주소 하나에서 한 시간에 5개까지 받는다. `Admin`으로 접속한 사람만 메뉴에서 보고 지울 수 있다. `Admin`은 서버가 켜질 때 스스로 만들어 두고, 아무도 새로 만들거나 그 이름으로 바꿀 수 없다. 주인은 온라인의 복구 코드 칸에 주인 코드를 넣어 들어간다. 코드는 `node scripts/owner-code.ts`로 만들며 `data/owner-code.txt`(git에 올리지 않음)에 남는다. 출력된 해시를 `wrangler.jsonc`의 `OWNER_HASH`(Node에서는 환경 변수)에 넣고 배포한다. 코드를 잃어버렸거나 저장소를 복사해 따로 운영할 때도 새로 만들어 바꾼다.
 - 닉네임은 방 밖에서 한 시간에 다섯 번까지 바꿀 수 있다. 전적은 번호로 이어져 있어 그대로 남는다.
 - 규칙은 `shared/rules`에 있다. `judge.ts`가 샷 하나를 판정하고 `match.ts`가 점수, 이닝, 후구, 승패를 정한다. 사람(`players`)과 편(`sides`)이 따로 있고, 점수와 목표는 편이 가진다. 개인전은 한 사람이 한 편이다. 후구는 편이 둘일 때만 있고, 셋 이상이면 두 수구를 차례마다 번갈아 쓴다.

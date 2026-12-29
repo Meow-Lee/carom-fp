@@ -16,7 +16,7 @@ import { Records } from './records.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const DIST = join(ROOT, 'dist');
-const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.glb': 'model/gltf-binary' };
+const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.glb': 'model/gltf-binary' };
 
 // Cloudflare에서는 public/_headers가 같은 일을 한다. 다른 사이트가 이 게임을 자기 화면에 끼워 넣거나, 이 화면에 다른 곳의 코드가 섞이지 않게 한다
 export const HEADERS = {
