@@ -1,0 +1,47 @@
+# carom-fp
+
+브라우저에서 하는 1인칭 3D 당구(4구, 3쿠션). 혼자 연습, 한 PC에서 하는 2인 교대, 친구에게 링크를 보내는 온라인 대결을 할 수 있다.
+
+```
+npm install
+npm run dev            # 게임: http://localhost:5290  물리 확인 화면: /debug.html
+npm start              # 배포용으로 빌드한 뒤 실행
+npm test
+npm run typecheck
+npm run calibrate      # 쿠션 반사를 파이브 앤 하프 시스템과 비교
+npm run check:online   # Chrome과 Edge를 두 사람으로 접속시켜 온라인 대결을 조작해 봄
+npm run check:browser  # Chrome, Edge의 계산 결과를 Node와 비교하고 게임을 조작해 봄
+npm run check:extras   # 음료와 흐림, 구경꾼 난입, 세러머니를 조작해 봄
+npm run check:records  # 공식 경기, 전적, 순위표를 조작해 봄
+npm run check:cloud    # 빌드한 뒤 Cloudflare 실행 환경에서 결과와 저장을 확인(CI에서도 돈다)
+npm run dev:cloud      # Cloudflare 실행 환경으로 켜기
+npm run share          # 이 PC의 게임을 임시 인터넷 주소로 열기(cloudflared 필요)
+npm run check:party    # 마시기, 세러머니, 난입이 온라인 상대 화면에도 같은지 봄
+```
+
+- `shared/physics`는 서버와 브라우저가 함께 쓴다. 양쪽 결과가 끝자리까지 같아야 하므로 `Math.sqrt`, `min`, `max`, `abs` 외의 `Math` 함수는 쓰지 않는다.
+- 조정할 계수는 `shared/physics/constants.ts`에 모여 있다. 바꾸면 `test/golden.ts`의 `EXPECTED`도 새 값으로 고친다.
+- 플레이어의 키(120~210cm)는 `src/game/player.ts`에서 눈높이로 바뀐다. 시점에만 쓰고 물리에는 넣지 않는다.
+- 규칙은 `shared/rules`에 있다. `judge.ts`가 샷 하나를 판정하고 `match.ts`가 점수, 이닝, 후구, 승패를 정한다.
+- **브라우저의 그래픽 가속을 켜고 쓰는 것을 전제로 한다.** Chrome과 Edge는 설정 → 시스템 → "가능한 경우 그래픽 가속 사용"을 켜고 브라우저를 다시 시작한다. 게임 중 `F`를 누르면 초당 화면 수와 그래픽 장치 이름이 보인다. `Basic Render Driver`나 `SwiftShader`가 보이면 가속이 꺼진 상태이고, 메뉴에도 안내가 뜬다.
+- 피로도와 음료의 세기는 `shared/fatigue.ts`에 모여 있다. 피로도는 서버가 세지만 손떨림과 흐림은 브라우저에서 일어나 조작을 막을 수 없으므로, 순위를 매기는 경기에서는 끈다.
+- 구경꾼 난입의 확률은 `shared/intruder.ts`, 바람의 세기는 `shared/physics/gust.ts`에 있다. 바람으로 바뀐 결과를 그대로 판정하고, 온라인에서는 서버가 정한다. 순위를 매기는 경기에서는 난입도 끈다.
+- 상대가 파울, 미스큐를 하거나 아무 공도 못 맞히면 5초 안에 `T`로 세러머니를 할 수 있다. 춤은 `src/game/haka.ts`에 있으며, 하카의 분위기만 빌려 새로 만든 동작이다.
+- 사람 모델은 Quaternius의 CC0 모델을 `scripts/build-people.ts`로 줄인 것이다. 출처는 `public/models/LICENSE.md`에 있다. 앉기, 엎드리기, 마시기, 춤은 코드로 관절을 움직인다(`people.ts`, `postures.ts`).
+- 온라인은 `server/`가 맡는다. 서버가 샷을 같은 물리로 계산해 점수와 공 위치를 정하고, 브라우저는 결과만 따른다. 주고받는 메시지는 `shared/protocol.ts`에 있다.
+- 진행 중인 방은 서버 메모리에만 있어 서버를 끄거나 새로 배포하면 사라진다. 닉네임, 복구 코드의 해시, 경기 기록은 DB에 남는다. Node로 켜면 `data/carom.db`이고, 하루에 한 번 `data/backups`에 사본을 만들어 14개까지 둔다. 되살리려면 서버를 끄고 `carom.db-wal`, `carom.db-shm`을 지운 뒤 사본을 `carom.db`로 복사한다.
+- 전적과 순위는 `server/records.ts`, 순위 조건은 `shared/records.ts`에 있다. 공식 경기만 순위에 들어가며 옵션은 서버가 정한다.
+- 기본은 이 PC에서만 접속할 수 있다. 같은 공유기의 다른 PC에서 접속하려면 환경 변수 `HOST=0.0.0.0`으로 실행하고 이 PC의 IP 주소로 연다.
+
+## 배포
+
+`main`에 푸시하면 GitHub Actions가 검사하고, 모두 통과했을 때만 Cloudflare Workers에 올린다(`.github/workflows/deploy.yml`). **무료 플랜만 쓴다.** 한도를 넘으면 청구되지 않고 오류가 나며, 매일 오전 9시(한국 시각)에 풀린다.
+
+- 화면 파일은 Cloudflare가 `dist`에서 바로 주고, `/ws`만 `worker/index.ts`로 온다. 방과 전적은 Durable Object 하나가 맡는다. 게임 규칙과 방은 Node 서버와 같은 `server/` 코드를 쓰고, 접속부와 DB 연결만 다르다(`server/app.ts`와 `worker/index.ts`, `server/db-node.ts`와 `worker/db.ts`).
+- 배포하면 진행 중인 경기가 끊긴다.
+- 처음 한 번 저장소에 비밀 값 두 개를 넣어야 한다. 값은 명령을 실행하면 물어본다.
+  ```
+  gh secret set CLOUDFLARE_API_TOKEN     # Cloudflare에서 "Edit Cloudflare Workers" 권한으로 만든 토큰
+  gh secret set CLOUDFLARE_ACCOUNT_ID
+  ```
+- DB의 테이블을 바꿀 때는 이미 저장된 전적이 있다는 점에 주의한다. `server/db.ts`의 `SCHEMA`는 없는 테이블만 만든다.

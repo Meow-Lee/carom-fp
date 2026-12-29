@@ -1,0 +1,455 @@
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { BUTT_RADIUS, CUE_LENGTH, CUSHION_WIDTH, RAIL_TOP, TIP_RADIUS } from '../../shared/cue-lift.ts';
+import type { Point } from '../../shared/physics/ball.ts';
+import type { Table } from '../../shared/physics/constants.ts';
+import type { BallColor, Setup } from '../../shared/setups.ts';
+import { BENCH, FRIDGE, ROOM, TABLE_EDGE, TABLE_HEIGHT } from './player.ts';
+import type { AvatarPose } from '../../shared/protocol.ts';
+import type { Drink } from '../../shared/fatigue.ts';
+import { Avatar } from './avatar.ts';
+import { ChalkView } from './chalk.ts';
+import { Crowd } from './crowd.ts';
+import { toThree } from './coords.ts';
+import { loadPeople } from './people.ts';
+import type { Look, People } from './people.ts';
+import { buildDrink, DrinkView } from './drink.ts';
+import type { Pose } from './player.ts';
+import type { BallView } from './playback.ts';
+import { isSoftware } from './quality.ts';
+import type { Quality } from './quality.ts';
+
+const COLORS: Record<BallColor, [string, string]> = { white: ['#f3efe2', '#c3322c'], yellow: ['#f2c21b', '#c3322c'], red: ['#c8201c', '#f3efe2'] };
+const LAMP_HEIGHT = 2.15;
+
+export class Scene {
+  /** 그래픽 장치 이름과, CPU로 그리는 환경인지 여부 */
+  readonly gpu: string;
+  readonly software: boolean;
+  private readonly camera = new THREE.PerspectiveCamera(65, 1, 0.02, 30);
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly scene = new THREE.Scene();
+  private readonly cue = buildCue();
+  private readonly guide = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.6 }));
+  private readonly ghost = new THREE.Mesh(new THREE.RingGeometry(0.94, 1, 48), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.7, side: THREE.DoubleSide }));
+  private readonly chalk = new ChalkView(buildCue());
+  private readonly drink = new DrinkView();
+  private readonly fridge = buildFridge();
+  private readonly rival = new Avatar();
+  private readonly rivalCue = buildCue();
+  /** 세러머니를 할 때만 보이는 내 모습 */
+  private readonly self = new Avatar();
+  readonly crowd = new Crowd();
+  private people: People | null = null;
+  private rivalLook: Look | null = null;
+  private selfLook: Look = 'hoodie';
+  private tableGroup = new THREE.Group();
+  private lights: THREE.SpotLight[] = [];
+  private blobs: THREE.Mesh[] = [];
+  private quality: Quality = { scale: 1, shadows: true };
+  private balls: THREE.Mesh[] = [];
+  private radius = 0.03;
+  private readonly axis = new THREE.Vector3();
+  private readonly turn = new THREE.Quaternion();
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.gpu = gpuName();
+    this.software = isSoftware(this.gpu);
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.autoUpdate = false; // 공이나 큐가 움직였을 때만 다시 그린다
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.camera.rotation.order = 'YXZ';
+    const env = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = env.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environmentIntensity = 0.25;
+    env.dispose();
+    this.scene.background = new THREE.Color('#0d0f11');
+    this.ghost.rotation.x = -Math.PI / 2;
+    this.scene.add(buildRoom(), this.fridge, this.tableGroup, this.cue, this.guide, this.ghost, this.camera, this.rival.group, this.rivalCue, this.self.group, this.crowd.group);
+    this.rivalCue.visible = false;
+    this.camera.add(this.chalk.group, this.drink.group);
+    this.setGuide(null);
+    void this.loadPeople();
+  }
+
+  setTable(setup: Setup): void {
+    this.scene.remove(this.tableGroup);
+    this.tableGroup.traverse(o => {
+      if (o instanceof THREE.Mesh) {
+        o.geometry.dispose();
+        for (const m of [o.material].flat()) { m.map?.dispose(); m.dispose(); }
+      }
+      if (o instanceof THREE.SpotLight) o.dispose();
+    });
+    this.radius = setup.table.radius;
+    this.tableGroup = buildTable(setup.table);
+    this.lights = this.tableGroup.children.filter(o => o instanceof THREE.SpotLight);
+    this.blobs = [];
+    this.balls = setup.colors.map(color => {
+      const mesh = new THREE.Mesh(
+        new THREE.SphereGeometry(this.radius, 48, 32),
+        new THREE.MeshPhysicalMaterial({ map: ballTexture(...COLORS[color]), roughness: 0.18, clearcoat: 1, clearcoatRoughness: 0.05 }),
+      );
+      mesh.castShadow = true;
+      const blob = new THREE.Mesh(new THREE.CircleGeometry(this.radius * 1.15, 24), new THREE.MeshBasicMaterial({ color: '#000000', transparent: true, opacity: 0.35, depthWrite: false }));
+      blob.rotation.x = -Math.PI / 2;
+      this.blobs.push(blob);
+      this.tableGroup.add(mesh, blob);
+      return mesh;
+    });
+    this.scene.add(this.tableGroup);
+    this.setQuality(this.quality);
+  }
+
+  /** 해상도 배율과 그림자. 그림자를 끄면 공 밑에 단순한 자국만 둔다. */
+  setQuality(q: Quality): void {
+    this.quality = q;
+    for (const l of this.lights) l.castShadow = q.shadows;
+    for (const b of this.blobs) b.visible = !q.shadows;
+    this.renderer.shadowMap.needsUpdate = true;
+  }
+
+  setChalk(progress: number | null): void { this.chalk.update(progress); }
+
+  setDrink(kind: Drink | null, progress: number): void { this.drink.update(kind, progress); }
+
+  /** 취했을 때 화면 전체를 흐린다. amount는 0~1 */
+  setHaze(amount: number): void {
+    const { canvas } = this.size(), px = Math.round(amount * canvas.clientHeight / 90 * 2) / 2;
+    const filter = px > 0 ? `blur(${px}px)` : '';
+    if (canvas.style.filter !== filter) canvas.style.filter = filter;
+  }
+
+  /** 피로도를 쓰지 않으면 냉장고도 없다. */
+  setFridge(on: boolean): void {
+    if (this.fridge.visible === on) return;
+    this.fridge.visible = on;
+    this.renderer.shadowMap.needsUpdate = true;
+  }
+
+  /** 공을 옮기고 dt 동안의 회전을 더한다. */
+  setBall(i: number, b: BallView, dt: number): void {
+    const mesh = this.balls[i], { x, z } = mesh.position;
+    toThree(b.x, b.y, TABLE_HEIGHT + this.radius, mesh.position);
+    if (mesh.position.x !== x || mesh.position.z !== z) this.renderer.shadowMap.needsUpdate = true;
+    toThree(b.x, b.y, TABLE_HEIGHT + 0.0015, this.blobs[i].position);
+    toThree(b.wx, b.wy, b.wz, this.axis);
+    const speed = this.axis.length();
+    if (speed > 0 && dt > 0) mesh.quaternion.premultiply(this.turn.setFromAxisAngle(this.axis.divideScalar(speed), speed * dt));
+  }
+
+  setCamera(p: Pose): void {
+    toThree(p.x, p.y, p.z, this.camera.position);
+    this.camera.rotation.set(p.pitch, p.yaw - Math.PI / 2, 0);
+    if (this.camera.fov !== p.fov) { this.camera.fov = p.fov; this.camera.updateProjectionMatrix(); }
+  }
+
+  /** 겨냥 중인 큐: 공의 당점에서 gap만큼 떨어진 곳에 팁을 둔다. */
+  aimCue(ball: Point, yaw: number, lift: number, side: number, top: number, gap: number): void {
+    this.placeCue(...this.cuePose(ball, { yaw, lift, side, top, gap }));
+  }
+
+  /** 팁의 위치와 손잡이 쪽 방향 */
+  private cuePose(ball: Point, { yaw, lift, side, top, gap }: NonNullable<AvatarPose['cue']>): [THREE.Vector3, THREE.Vector3] {
+    const R = this.radius, cos = Math.cos(yaw), sin = Math.sin(yaw), cl = Math.cos(lift), sl = Math.sin(lift);
+    const depth = Math.sqrt(Math.max(0, 1 - side * side - top * top)) + gap / R;
+    const along = R * (top * sl - depth * cl), right = R * side, up = R * (top * cl + depth * sl);
+    return [
+      toThree(ball.x + cos * along + sin * right, ball.y + sin * along - cos * right, TABLE_HEIGHT + R + up),
+      toThree(-cos * cl, -sin * cl, sl),
+    ];
+  }
+
+  /** 사람 모델은 화면이 뜬 뒤에 따로 읽는다. 실패해도 단순한 모습으로 계속할 수 있다. */
+  private async loadPeople(): Promise<void> {
+    try { this.people = await loadPeople(); } catch (e) { console.warn('사람 모델을 읽지 못했습니다:', e); return; }
+    this.crowd.dress(this.people);
+    this.dress();
+  }
+
+  private dress(): void {
+    if (!this.people) return;
+    if (this.rivalLook) this.rival.wear(this.people, this.rivalLook);
+    this.self.wear(this.people, this.selfLook);
+  }
+
+  setLooks(self: Look, rival: Look | null): void { this.selfLook = self; this.rivalLook = rival; this.dress(); }
+
+  /** 세러머니를 하는 내 모습. 끝나면 null */
+  setSelf(pose: AvatarPose | null, height: number, dt: number): void {
+    if (!pose && !this.self.group.visible) return;
+    this.self.set(pose, height);
+    this.renderer.shadowMap.needsUpdate = true;
+    if (!pose || !this.self.update(dt)) return;
+    const { tip, toButt } = this.self.heldCue();
+    this.self.fit(tip, toButt);
+  }
+
+  /** 상대의 새 자세를 받는다. null이면 숨긴다. */
+  setRival(pose: AvatarPose | null, height?: number): void {
+    this.rival.set(pose, height);
+    if (!pose && this.rivalCue.visible) { this.rivalCue.visible = false; this.renderer.shadowMap.needsUpdate = true; }
+  }
+
+  /** 상대가 서 있는 자리(물리 좌표)와 하고 있는 동작 */
+  get rivalAt(): Point | null { return this.rival.where; }
+  get rivalAct(): AvatarPose['act'] { return this.rival.act; }
+
+  /** ball은 상대가 겨냥하는 공의 자리다. */
+  updateRival(dt: number, ball: Point): void {
+    const p = this.rival.update(dt);
+    if (!p) return;
+    let tip: THREE.Vector3, toButt: THREE.Vector3;
+    if (p.cue) [tip, toButt] = this.cuePose(ball, p.cue); else ({ tip, toButt } = this.rival.heldCue());
+    this.rivalCue.visible = p.act !== 'haka';
+    this.rivalCue.position.copy(tip);
+    this.rivalCue.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), toButt);
+    this.rival.fit(tip, toButt);
+    // 같은 자리에 서면 상대 머리 안쪽이 화면을 덮으므로 숨긴다
+    this.rival.group.visible = toThree(p.x, p.y, p.z).distanceTo(this.camera.position) > 0.35;
+    this.renderer.shadowMap.needsUpdate = true;
+  }
+
+  /** 걸을 때는 공 배치를 가리지 않게 큐를 숨긴다. */
+  hideCue(): void {
+    if (this.cue.visible) this.renderer.shadowMap.needsUpdate = true;
+    this.cue.visible = false;
+  }
+
+  private placeCue(tip: THREE.Vector3, toButt: THREE.Vector3): void {
+    this.turn.setFromUnitVectors(new THREE.Vector3(0, 1, 0), toButt);
+    if (this.cue.visible && this.cue.position.equals(tip) && this.cue.quaternion.equals(this.turn)) return;
+    this.cue.visible = true;
+    this.cue.position.copy(tip);
+    this.cue.quaternion.copy(this.turn);
+    this.renderer.shadowMap.needsUpdate = true;
+  }
+
+  setGuide(line: { from: Point; to: Point } | null): void {
+    this.guide.visible = this.ghost.visible = line !== null;
+    if (!line) return;
+    const z = TABLE_HEIGHT + 0.003;
+    this.guide.geometry.setFromPoints([toThree(line.from.x, line.from.y, z), toThree(line.to.x, line.to.y, z)]);
+    this.guide.geometry.computeBoundingSphere();
+    toThree(line.to.x, line.to.y, z, this.ghost.position);
+    this.ghost.scale.setScalar(this.radius);
+  }
+
+  /** 구경꾼이 볼 공을 알려 주고 움직인다. */
+  updateCrowd(dt: number, ball: Point) { return this.crowd.update(dt, ball, this.camera.position); }
+
+  render(): void {
+    const { canvas, w, h } = this.size();
+    if (canvas.width !== w || canvas.height !== h) {
+      this.renderer.setSize(w, h, false);
+      this.camera.aspect = w / h;
+      this.camera.updateProjectionMatrix();
+    }
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  private size() {
+    const canvas = this.renderer.domElement, ratio = Math.min(devicePixelRatio, 2) * this.quality.scale;
+    return { canvas, w: Math.max(1, Math.round(canvas.clientWidth * ratio)), h: Math.max(1, Math.round(canvas.clientHeight * ratio)) };
+  }
+
+  dispose(): void { this.renderer.dispose(); }
+}
+
+/** 게임 화면을 만들기 전에 어떤 장치로 그리게 될지 알아본다. */
+function gpuName(): string {
+  const gl = document.createElement('canvas').getContext('webgl2');
+  if (!gl) return '알 수 없음';
+  const info = gl.getExtension('WEBGL_debug_renderer_info');
+  const name = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+  gl.getExtension('WEBGL_lose_context')?.loseContext();
+  return name;
+}
+
+function box(w: number, h: number, d: number, material: THREE.Material, x: number, y: number, z: number): THREE.Mesh {
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
+  mesh.position.set(x, y, z);
+  mesh.castShadow = mesh.receiveShadow = true;
+  return mesh;
+}
+
+function buildTable(table: Table): THREE.Group {
+  const g = new THREE.Group();
+  const cloth = new THREE.MeshLambertMaterial({ color: '#15598f' });
+  const wood = new THREE.MeshStandardMaterial({ color: '#3c2114', roughness: 0.35 });
+  const L = table.length, W = table.width, H = TABLE_HEIGHT;
+  const outerL = L + 2 * TABLE_EDGE, outerW = W + 2 * TABLE_EDGE, frame = TABLE_EDGE - CUSHION_WIDTH;
+
+  g.add(box(L + 2 * CUSHION_WIDTH, 0.03, W + 2 * CUSHION_WIDTH, cloth, 0, H - 0.015, 0));
+  for (const s of [-1, 1]) {
+    g.add(box(outerL, 0.16, frame, wood, 0, H + RAIL_TOP - 0.08, s * (outerW - frame) / 2));
+    g.add(box(frame, 0.16, outerW - 2 * frame, wood, s * (outerL - frame) / 2, H + RAIL_TOP - 0.08, 0));
+  }
+  g.add(box(outerL - 0.12, 0.2, outerW - 0.12, wood, 0, H - 0.14, 0));
+  for (const x of [-1, 0, 1]) for (const z of [-1, 1]) g.add(box(0.14, H - 0.2, 0.14, wood, x * (L / 2 - 0.15), (H - 0.2) / 2, z * (W / 2 - 0.1)));
+
+  // 쿠션: 날이 안쪽 위로 튀어나온 단면
+  const profile = new THREE.Shape([[0, table.cushionHeight], [CUSHION_WIDTH, RAIL_TOP], [CUSHION_WIDTH, 0], [0.018, 0]].map(([x, y]) => new THREE.Vector2(x, y)));
+  for (const [length, distance, angle] of [[W, L / 2, 0], [W, L / 2, Math.PI], [L, W / 2, Math.PI / 2], [L, W / 2, -Math.PI / 2]]) {
+    const full = length + 2 * CUSHION_WIDTH;
+    const mesh = new THREE.Mesh(new THREE.ExtrudeGeometry(profile, { depth: full, bevelEnabled: false }).translate(distance, H, -full / 2), cloth);
+    mesh.rotation.y = angle;
+    mesh.castShadow = mesh.receiveShadow = true;
+    g.add(mesh);
+  }
+
+  // 포인트: 쿠션 날에서 0.09m 뒤 (scripts/calibrate.ts와 같은 위치)
+  const pearl = new THREE.MeshStandardMaterial({ color: '#efe6cf', roughness: 0.3 });
+  const mark = (x: number, z: number) => {
+    const m = new THREE.Mesh(new THREE.CircleGeometry(0.006, 16), pearl);
+    m.rotation.x = -Math.PI / 2;
+    m.position.set(x, H + RAIL_TOP + 0.0008, z);
+    g.add(m);
+  };
+  for (const s of [-1, 1]) {
+    for (let i = 0; i <= 8; i++) mark((i / 8 - 0.5) * L, s * (W / 2 + 0.09));
+    for (let i = 1; i < 4; i++) mark(s * (L / 2 + 0.09), (i / 4 - 0.5) * W);
+  }
+
+  // 조명: 테이블 위 등 하나와 그림자를 만드는 빛 둘
+  const shade = new THREE.MeshStandardMaterial({ color: '#16181a', roughness: 0.6 });
+  g.add(box(L * 0.8, 0.06, 0.4, shade, 0, LAMP_HEIGHT + 0.035, 0));
+  const glow = new THREE.Mesh(new THREE.PlaneGeometry(L * 0.76, 0.34), new THREE.MeshBasicMaterial({ color: '#fff6df' }));
+  glow.rotation.x = Math.PI / 2;
+  glow.position.y = LAMP_HEIGHT;
+  g.add(glow);
+  for (const s of [-1, 1]) {
+    const light = new THREE.SpotLight('#fff1d6', 7, 6, 1.15, 0.6, 1.6);
+    light.position.set(s * L * 0.25, LAMP_HEIGHT - 0.02, 0);
+    light.target.position.set(s * L * 0.25, 0, 0);
+    light.castShadow = true;
+    light.shadow.mapSize.set(2048, 2048);
+    light.shadow.camera.near = 0.3;
+    light.shadow.bias = -0.0002;
+    light.shadow.normalBias = 0.001;
+    light.shadow.radius = 3;
+    g.add(light, light.target);
+  }
+  return g;
+}
+
+function buildRoom(): THREE.Group {
+  const g = new THREE.Group();
+  const { length: L, width: W, height: H } = ROOM;
+  const plane = (w: number, h: number, material: THREE.Material, x: number, y: number, z: number, rx: number, ry: number) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), material);
+    m.position.set(x, y, z);
+    m.rotation.set(rx, ry, 0);
+    m.receiveShadow = true;
+    g.add(m);
+  };
+  const floor = new THREE.MeshLambertMaterial({ map: floorTexture() });
+  const wall = new THREE.MeshLambertMaterial({ color: '#4b5a52' });
+  const ceiling = new THREE.MeshLambertMaterial({ color: '#2b2d2f' });
+  plane(L, W, floor, 0, 0, 0, -Math.PI / 2, 0);
+  plane(L, W, ceiling, 0, H, 0, Math.PI / 2, 0);
+  plane(L, H, wall, 0, H / 2, -W / 2, 0, 0);
+  plane(L, H, wall, 0, H / 2, W / 2, 0, Math.PI);
+  plane(W, H, wall, -L / 2, H / 2, 0, 0, Math.PI / 2);
+  plane(W, H, wall, L / 2, H / 2, 0, 0, -Math.PI / 2);
+
+  const trim = new THREE.MeshLambertMaterial({ color: '#5a3a28' });
+  for (const s of [-1, 1]) {
+    g.add(box(L, 0.9, 0.03, trim, 0, 0.45, s * (W / 2 - 0.015)));
+    g.add(box(0.03, 0.9, W, trim, s * (L / 2 - 0.015), 0.45, 0));
+  }
+  // 벽 쪽 긴 의자
+  const seat = new THREE.MeshStandardMaterial({ color: '#6d2a22', roughness: 0.6 });
+  g.add(box(BENCH.w, 0.1, BENCH.d, seat, BENCH.x, BENCH.h - 0.05, -BENCH.y), box(BENCH.w - 0.1, BENCH.h - 0.1, BENCH.d - 0.14, trim, BENCH.x, (BENCH.h - 0.1) / 2, -BENCH.y - 0.05));
+  g.add(new THREE.HemisphereLight('#dfe8f0', '#3a2a1c', 1.3));
+  return g;
+}
+
+/** 유리문 안에 음료가 보이는 냉장고. 문은 테이블 쪽(+z)을 본다. */
+function buildFridge(): THREE.Group {
+  const g = new THREE.Group(), { w, d } = FRIDGE, h = 1.85;
+  const shell = new THREE.MeshLambertMaterial({ color: '#1d2226' });
+  const inside = new THREE.MeshBasicMaterial({ color: '#8d9da6' });
+  toThree(FRIDGE.x, FRIDGE.y, 0, g.position);
+  g.add(box(w, h, 0.03, shell, 0, h / 2, -d / 2 + 0.015), box(w, 0.2, d, shell, 0, 0.1, 0), box(w, 0.2, d, shell, 0, h - 0.1, 0));
+  for (const s of [-1, 1]) g.add(box(0.04, h, d, shell, s * (w / 2 - 0.02), h / 2, 0));
+  const back = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.08, h - 0.4), inside);
+  back.position.set(0, h / 2, -d / 2 + 0.032);
+  g.add(back);
+  const shelf = new THREE.MeshLambertMaterial({ color: '#c3cbd0' });
+  // 같은 모양을 한 번에 그린다
+  const spots: Record<Drink, THREE.Vector3[]> = { soda: [], beer: [] };
+  for (let row = 0; row < 4; row++) {
+    const y = 0.21 + row * 0.36;
+    g.add(box(w - 0.08, 0.012, d - 0.12, shelf, 0, y - 0.006, 0));
+    for (let i = 0; i < 6; i++) for (const z of [0.02, 0.16]) spots[row < 2 ? 'beer' : 'soda'].push(new THREE.Vector3((i - 2.5) * 0.095, y, z));
+  }
+  for (const kind of ['soda', 'beer'] as const) for (const part of buildDrink(kind).children as THREE.Mesh<THREE.BufferGeometry, THREE.Material>[]) {
+    const many = new THREE.InstancedMesh(part.geometry, part.material, spots[kind].length);
+    spots[kind].forEach((p, i) => many.setMatrixAt(i, new THREE.Matrix4().makeTranslation(p.x, p.y + part.position.y, p.z)));
+    g.add(many);
+  }
+  const glass = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.08, h - 0.4), new THREE.MeshStandardMaterial({ color: '#cfe6f2', transparent: true, opacity: 0.12, roughness: 0.05 }));
+  glass.position.set(0, h / 2, d / 2 - 0.02);
+  g.add(glass, box(0.025, 0.5, 0.03, shelf, -w / 2 + 0.08, 1.05, d / 2 + 0.01));
+  const sign = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.1, 0.15), new THREE.MeshBasicMaterial({ map: paint(512, 128, c => {
+    c.fillStyle = '#b3261e'; c.fillRect(0, 0, 512, 128);
+    c.fillStyle = '#fff'; c.font = "bold 74px system-ui, 'Malgun Gothic', sans-serif"; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('시원한 음료', 256, 68);
+  }) }));
+  sign.position.set(0, h - 0.1, d / 2 + 0.002);
+  g.add(sign);
+  return g;
+}
+
+function buildCue(): THREE.Group {
+  const g = new THREE.Group();
+  // y = 0이 팁, +y가 손잡이 쪽
+  const radius = (y: number) => TIP_RADIUS + (BUTT_RADIUS - TIP_RADIUS) * y / CUE_LENGTH;
+  const part = (from: number, to: number, color: string, roughness: number) => {
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(radius(to), radius(from), to - from, 24), new THREE.MeshStandardMaterial({ color, roughness }));
+    m.position.y = (from + to) / 2;
+    m.castShadow = true;
+    g.add(m);
+  };
+  part(0, 0.008, '#2f6fb3', 0.9);
+  part(0.008, 0.025, '#f2eee2', 0.4);
+  part(0.025, 0.7, '#d9b27a', 0.4);
+  part(0.7, 0.72, '#c9a227', 0.25);
+  part(0.72, 1.38, '#3a1710', 0.3);
+  part(1.38, CUE_LENGTH, '#111111', 0.8);
+  return g;
+}
+
+function paint(w: number, h: number, draw: (c: CanvasRenderingContext2D) => void): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = w; canvas.height = h;
+  draw(canvas.getContext('2d')!);
+  const t = new THREE.CanvasTexture(canvas);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
+}
+
+/** 회전이 눈에 보이도록 점 여섯 개를 찍은 공 */
+function ballTexture(base: string, dot: string): THREE.CanvasTexture {
+  return paint(1024, 512, c => {
+    c.fillStyle = base; c.fillRect(0, 0, 1024, 512);
+    c.fillStyle = dot;
+    for (let i = 0; i < 4; i++) { c.beginPath(); c.arc(128 + i * 256, 256, 36, 0, Math.PI * 2); c.fill(); }
+    c.fillRect(0, 0, 1024, 36); c.fillRect(0, 476, 1024, 36);
+  });
+}
+
+function floorTexture(): THREE.CanvasTexture {
+  const t = paint(1024, 1024, c => {
+    for (let row = 0; row < 8; row++) for (let i = -1; i < 3; i++) {
+      const shade = (row * 7 + i * 13 + 20) % 5;
+      c.fillStyle = `hsl(26 32% ${22 + shade * 1.6}%)`;
+      c.fillRect(i * 512 + (row % 3) * 170, row * 128, 510, 126);
+    }
+  });
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(5, 4);
+  return t;
+}

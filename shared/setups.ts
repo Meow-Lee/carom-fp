@@ -1,0 +1,26 @@
+import type { Point } from './physics/ball.ts';
+import { FOUR_BALL_TABLE, THREE_CUSHION_TABLE } from './physics/constants.ts';
+import type { Table } from './physics/constants.ts';
+
+export type GameKind = 'three' | 'four';
+export type BallColor = 'white' | 'yellow' | 'red';
+
+export interface Setup { name: string; table: Table; colors: BallColor[]; balls: Point[] }
+
+/** 종목별 테이블과 처음 공 배치. 0번이 흰 공이다. */
+export const SETUPS: Record<GameKind, Setup> = {
+  three: {
+    name: '3쿠션 (대대)', table: THREE_CUSHION_TABLE, colors: ['white', 'yellow', 'red'],
+    balls: [{ x: -0.711, y: -0.18 }, { x: -0.711, y: 0 }, { x: 0.711, y: 0 }],
+  },
+  four: {
+    name: '4구 (중대)', table: FOUR_BALL_TABLE, colors: ['white', 'yellow', 'red', 'red'],
+    balls: [{ x: -0.635, y: -0.15 }, { x: 0.95, y: 0 }, { x: 0.635, y: 0 }, { x: -0.635, y: 0 }],
+  },
+};
+
+/** 처음 배치. 후공이 처음 배치에서 칠 때는 흰 공과 노란 공의 자리를 바꾼다. */
+export function openingBalls(kind: GameKind, starter: 0 | 1): Point[] {
+  const [white, yellow, ...reds] = SETUPS[kind].balls;
+  return starter === 0 ? [white, yellow, ...reds] : [yellow, white, ...reds];
+}

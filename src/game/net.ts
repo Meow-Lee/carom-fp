@@ -1,0 +1,166 @@
+import { CLOSE_REPLACED } from '../../shared/protocol.ts';
+import type { Condition } from '../../shared/fatigue.ts';
+import type { Profile, Ranking, Versus } from '../../shared/records.ts';
+import type { AvatarPose, ClientMsg, RoomOptions, RoomState, ServerMsg, ShotResult } from '../../shared/protocol.ts';
+
+const CODE_KEY = 'carom.code';
+
+export interface Invite { room: string; host: string; options: RoomOptions; target: number }
+
+export interface NetView {
+  /** off: 온라인을 쓰지 않음. replaced: 다른 창에서 접속해 여기서는 멈춤 */
+  status: 'off' | 'connecting' | 'open' | 'retry' | 'replaced';
+  nick: string | null;
+  /** 저장된 코드로 자동 접속하는 중 */
+  signingIn: boolean;
+  /** 방금 발급받아 사용자에게 보여 줘야 하는 복구 코드 */
+  newCode: string | null;
+  error: string;
+  invite: Invite | null;
+  /** 서버가 알려 준 바깥 주소 */
+  origin: string | null;
+  room: RoomState | null;
+  /** 끝난 방에서 상대가 나감 */
+  closed: boolean;
+  /** 마지막으로 받은 전적과 순위표 */
+  profile: Profile | null;
+  versus: Versus | null;
+  ranking: Ranking | null;
+}
+
+export interface NetHandlers {
+  /** 방의 전체 상태. 방이 없어지면 null */
+  state(s: RoomState | null): void;
+  shot(r: ShotResult): void;
+  presence(connected: [boolean, boolean], clock: number | null, paused: boolean): void;
+  condition(c: [Condition, Condition]): void;
+  taunt(by: 0 | 1): void;
+  pose(p: AvatarPose): void;
+}
+
+/** 서버와의 연결. 끊기면 저장된 복구 코드로 스스로 다시 들어간다. */
+export class Net {
+  handlers: NetHandlers | null = null;
+  private ws: WebSocket | null = null;
+  private view: NetView = { status: 'off', nick: null, signingIn: false, newCode: null, error: '', invite: null, origin: null, room: null, closed: false, profile: null, versus: null, ranking: null };
+  private listeners = new Set<() => void>();
+  private tries = 0;
+  private timer = 0;
+  /** 초대 링크로 들어왔을 때의 방 번호 */
+  private wanted = new URLSearchParams(location.search).get('room');
+
+  subscribe = (f: () => void) => { this.listeners.add(f); return () => { this.listeners.delete(f); }; };
+  getView = () => this.view;
+  get invited(): boolean { return this.wanted !== null; }
+
+  private set(patch: Partial<NetView>): void {
+    this.view = { ...this.view, ...patch };
+    for (const f of this.listeners) f();
+  }
+
+  open(): void {
+    if (this.ws || this.view.status === 'replaced') return;
+    clearTimeout(this.timer);
+    this.set({ status: this.tries ? 'retry' : 'connecting' });
+    const ws = this.ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+    ws.onopen = () => {
+      this.tries = 0;
+      const code = this.savedCode();
+      this.set({ status: 'open', error: '', signingIn: code !== null });
+      if (code) this.send({ type: 'hello', code });
+      if (this.wanted) this.send({ type: 'peek', room: this.wanted });
+    };
+    ws.onmessage = e => this.receive(JSON.parse(String(e.data)) as ServerMsg);
+    ws.onclose = e => {
+      if (this.ws !== ws) return;
+      this.ws = null;
+      if (e.code === CLOSE_REPLACED) return this.set({ status: 'replaced' });
+      this.set({ status: 'retry' });
+      this.timer = window.setTimeout(() => this.open(), Math.min(8000, 500 * 2 ** this.tries++));
+    };
+  }
+
+  /** 다른 창에 넘겨준 접속을 이 창으로 되찾는다. */
+  takeBack(): void { this.set({ status: 'off' }); this.open(); }
+
+  dispose(): void {
+    clearTimeout(this.timer);
+    const { ws } = this;
+    this.ws = null;
+    ws?.close();
+  }
+
+  send(msg: ClientMsg): boolean {
+    if (this.ws?.readyState !== WebSocket.OPEN) return false;
+    this.ws.send(JSON.stringify(msg));
+    return true;
+  }
+
+  register(nick: string): void { this.set({ error: '' }); this.send({ type: 'register', nick }); }
+  signIn(code: string): void { this.set({ error: '', signingIn: true }); this.typed = code; this.send({ type: 'hello', code }); }
+  private typed: string | null = null;
+
+  leave(): void {
+    this.send({ type: 'leave' });
+    this.forgetInvite();
+    this.set({ room: null, closed: false, error: '' });
+    this.handlers?.state(null);
+  }
+
+  forgetInvite(): void {
+    this.wanted = null;
+    if (location.search) history.replaceState(null, '', location.pathname);
+    this.set({ invite: null, error: '' });
+  }
+
+  codeSeen(): void { this.set({ newCode: null }); }
+
+  private savedCode(): string | null { try { return localStorage.getItem(CODE_KEY); } catch { return null; } }
+  private saveCode(code: string): void { try { localStorage.setItem(CODE_KEY, code); } catch { /* 저장이 막혀 있으면 화면에 보여 준 코드를 직접 적어 둬야 한다 */ } }
+
+  private receive(m: ServerMsg): void {
+    switch (m.type) {
+      case 'welcome':
+        if (m.code) this.saveCode(m.code); else if (this.typed) this.saveCode(this.typed);
+        this.typed = null;
+        return this.set({ nick: m.nick, origin: m.origin, signingIn: false, error: '', newCode: m.code ?? this.view.newCode });
+      case 'denied':
+        this.typed = null;
+        return this.set({ error: m.message, signingIn: false });
+      case 'info': return this.set({ invite: m });
+      case 'gone':
+        // 이미 내가 들어가 있는 방이면 없는 방으로 보이는 것이 정상이다
+        if (this.view.room?.room !== m.room.toUpperCase()) { this.forgetInvite(); this.set({ error: '이미 시작했거나 없어진 방입니다.' }); }
+        return;
+      case 'state':
+        if (this.wanted) this.forgetInvite();
+        this.set({ room: m.state, closed: false });
+        return this.handlers?.state(m.state);
+      case 'shot':
+        if (this.view.room) this.set({ room: { ...this.view.room, match: m.result.match, phase: 'rolling' } });
+        return this.handlers?.shot(m.result);
+      case 'presence': {
+        const { room } = this.view;
+        if (room?.seats[1]) {
+          const [a, b] = room.seats;
+          this.set({ room: { ...room, seats: [{ ...a, connected: m.connected[0] }, { ...b, connected: m.connected[1] }] } });
+        }
+        return this.handlers?.presence(m.connected, m.clock, m.paused);
+      }
+      case 'profile': return this.set({ profile: m.profile });
+      case 'versus': return this.set({ versus: m.versus });
+      case 'ranking': return this.set({ ranking: m.ranking });
+      case 'beat': this.send({ type: 'beat' }); return;
+      case 'condition': return this.handlers?.condition(m.conditions);
+      case 'taunt': return this.handlers?.taunt(m.by);
+      case 'pose': return this.handlers?.pose(m.pose);
+      case 'closed':
+        // 결과를 보고 있었다면 남겨 두고, 기다리던 방이면 닫는다
+        if (this.view.room?.phase === 'over') return this.set({ closed: true });
+        if (this.view.room?.match) this.set({ error: '서버가 다시 켜지면서 하던 경기가 사라졌습니다. 전적에는 남지 않습니다.' });
+        else if (!this.view.room) return;
+        this.set({ room: null });
+        return this.handlers?.state(null);
+    }
+  }
+}

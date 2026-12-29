@@ -1,0 +1,14 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "carom-fp",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "assets": { "directory": "./dist" },
+  "durable_objects": { "bindings": [{ "name": "CLUB", "class_name": "Club" }] },
+  // 무료 플랜은 SQLite를 쓰는 객체만 만들 수 있다
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Club"] }],
+  "observability": { "enabled": true }
+}

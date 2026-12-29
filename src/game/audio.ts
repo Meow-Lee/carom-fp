@@ -1,0 +1,106 @@
+import type { SimEvent } from '../../shared/physics/simulate.ts';
+
+/** 효과음은 파일 없이 바로 만들어 낸다. */
+export class Sound {
+  volume = 0.7;
+  // 만드는 데 0.3초쯤 걸리므로 시작 버튼을 누르기 전에 미리 준비한다
+  private readonly ctx = new AudioContext();
+  private readonly noise = this.ctx.createBuffer(1, this.ctx.sampleRate * 0.2, this.ctx.sampleRate);
+
+  constructor() {
+    const data = this.noise.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+  }
+
+  /** 브라우저는 사용자가 누른 뒤에만 소리를 허용한다. */
+  unlock(): void { void this.ctx.resume(); }
+
+  dispose(): void { void this.ctx.close(); }
+
+  /** pan은 왼쪽 -1에서 오른쪽 1, distance는 듣는 사람까지의 거리(m) */
+  event(e: SimEvent, pan: number, distance: number): void {
+    const near = 1 / (1 + distance * 0.5);
+    if (e.type === 'ball') this.hit(2600, 0.05, 3500, Math.min(1, e.speed / 3) * near, pan);
+    else if (e.type === 'cushion') this.hit(110, 0.12, 350, Math.min(1, e.speed / 4) * 0.8 * near, pan);
+  }
+
+  cue(speed: number, miscue: boolean): void {
+    this.hit(miscue ? 1500 : 750, 0.05, miscue ? 5000 : 1300, 0.3 + 0.5 * Math.min(1, speed / 4), 0);
+  }
+
+  /** 초크를 한 번 문지르는 소리 */
+  chalk(): void { this.hit(0, 0.26, 4200, 0.16, 0.15); }
+
+  /** 캔이나 병을 따는 소리 */
+  open(beer: boolean): void {
+    this.hit(beer ? 900 : 1800, 0.05, 3800, 0.4, 0.1);
+    this.hit(0, beer ? 0.3 : 0.7, 6500, 0.12, 0.1);
+  }
+
+  /** 한 모금 삼키는 소리 */
+  gulp(): void { this.hit(170, 0.11, 420, 0.22, 0); }
+
+  step(): void { this.hit(90, 0.07, 300, 0.25, 0); }
+
+  /** 구경꾼이 입으로 부는 소리 */
+  blow(): void { this.hit(0, 1.3, 900, 0.4, 0); this.hit(0, 1.1, 2600, 0.14, 0); }
+
+  applause(): void { for (let i = 0; i < 60; i++) this.hit(0, 0.05, 1100 + Math.random() * 1500, 0.09 + Math.random() * 0.08, Math.random() * 1.6 - 0.8, Math.random() * 1.9); }
+
+  /** 몇 사람이 "하하하" 웃는 소리 */
+  laugh(): void {
+    for (const [pitch, start, pan] of [[210, 0, -0.5], [155, 0.12, 0.4], [270, 0.25, 0.1]]) {
+      for (let i = 0; i < 6; i++) this.voice(pitch * (1.12 - i * 0.03), pitch * (0.95 - i * 0.03), 0.11, 850, 0.12, pan, start + i * 0.17);
+    }
+  }
+
+  /** 하카: 발 구르기, 손바닥으로 치기, 기합 */
+  haka(sound: 'stomp' | 'slap' | 'shout'): void {
+    if (sound === 'stomp') { this.hit(62, 0.25, 180, 0.9, 0); this.hit(110, 0.1, 500, 0.4, 0); }
+    else if (sound === 'slap') this.hit(0, 0.07, 1700, 0.6, 0);
+    else for (const pitch of [118, 142]) this.voice(pitch * 1.25, pitch * 0.8, 0.42, 720, 0.4, 0, 0);
+  }
+
+  /** 목소리 비슷한 소리: 톱니파를 입 모양에 해당하는 필터에 통과시킨다. */
+  private voice(from: number, to: number, length: number, formant: number, level: number, pan: number, delay: number): void {
+    const { ctx } = this, gain = level * this.volume;
+    if (ctx.state !== 'running' || gain < 0.002) return;
+    const t = ctx.currentTime + delay, osc = new OscillatorNode(ctx, { type: 'sawtooth', frequency: from });
+    osc.frequency.setValueAtTime(from, t);
+    osc.frequency.exponentialRampToValueAtTime(to, t + length);
+    const out = new StereoPannerNode(ctx, { pan }), envelope = new GainNode(ctx, { gain: 0 });
+    envelope.gain.setValueAtTime(0.0001, t);
+    envelope.gain.exponentialRampToValueAtTime(gain, t + length * 0.15);
+    envelope.gain.exponentialRampToValueAtTime(0.0001, t + length);
+    for (const [f, share] of [[formant, 1], [formant * 1.7, 0.6]]) osc.connect(new BiquadFilterNode(ctx, { type: 'bandpass', frequency: f, Q: 4 })).connect(new GainNode(ctx, { gain: share * 2 })).connect(envelope);
+    envelope.connect(out).connect(ctx.destination);
+    osc.start(t); osc.stop(t + length);
+    osc.onended = () => out.disconnect();
+  }
+
+  private hit(tone: number, length: number, filter: number, level: number, pan: number, delay = 0): void {
+    const { ctx, noise } = this, gain = level * this.volume;
+    if (ctx.state !== 'running' || gain < 0.002) return;
+    const t = ctx.currentTime + delay;
+    const out = new StereoPannerNode(ctx, { pan });
+    out.connect(ctx.destination);
+    if (tone > 0) {
+      const osc = new OscillatorNode(ctx, { frequency: tone });
+      osc.connect(this.fade(gain * 0.5, length, out, t));
+      osc.start(t); osc.stop(t + length);
+    }
+    const src = new AudioBufferSourceNode(ctx, { buffer: noise, loop: true });
+    const band = new BiquadFilterNode(ctx, { type: 'bandpass', frequency: filter, Q: 0.8 });
+    src.connect(band).connect(this.fade(gain, length * 0.5, out, t));
+    src.start(t); src.stop(t + length);
+    src.onended = () => out.disconnect();
+  }
+
+  private fade(level: number, length: number, to: AudioNode, t: number): GainNode {
+    const g = new GainNode(this.ctx, { gain: level });
+    g.gain.setValueAtTime(level, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + length);
+    g.connect(to);
+    return g;
+  }
+}
