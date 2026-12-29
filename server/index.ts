@@ -6,7 +6,7 @@ const { env, argv } = process, port = Number(env.PORT ?? 5290), dev = argv.inclu
 const host = env.HOST ?? '127.0.0.1';
 const data = env.DATA_DIR ? resolve(env.DATA_DIR) : join(resolve(import.meta.dirname, '..'), 'data');
 try {
-  const app = await startApp({ port, host, dev, db: join(data, 'carom.db'), backups: join(data, 'backups'), ipHeader: env.IP_HEADER });
+  const app = await startApp({ port, host, dev, db: join(data, 'carom.db'), backups: join(data, 'backups'), ipHeader: env.IP_HEADER, ownerHash: env.OWNER_HASH });
   console.log(`1인칭 당구: ${app.url}`);
   for (const s of ['SIGINT', 'SIGTERM'] as const) process.on(s, () => void app.close().then(() => process.exit(0)));
 } catch (e) {

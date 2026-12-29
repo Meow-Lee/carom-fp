@@ -6,8 +6,8 @@
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,
   "preview_urls": false,
-  // 이 주소에서 연 화면의 접속도 받는다
-  "vars": { "PAGE_ORIGIN": "https://meow-lee.github.io" },
+  // PAGE_ORIGIN: 이 주소에서 연 화면의 접속도 받는다. OWNER_HASH: 의견을 볼 주인 코드의 해시(scripts/owner-code.ts). 코드는 100비트 무작위 값이라 해시로 알아낼 수 없다
+  "vars": { "PAGE_ORIGIN": "https://meow-lee.github.io", "OWNER_HASH": "334aa0c79680a8be85bc0d355e3cb2390495aed3b0a2fdaa9fef621b38efeed2" },
   "assets": { "directory": "./dist" },
   "durable_objects": { "bindings": [{ "name": "CLUB", "class_name": "Club" }] },
   // 무료 플랜은 SQLite를 쓰는 객체만 만들 수 있다

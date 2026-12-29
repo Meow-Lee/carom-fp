@@ -1,7 +1,7 @@
 import { CUE } from '../../shared/physics/constants.ts';
 
 /** 마우스가 1px 움직일 때 큐가 움직이는 거리(m) */
-const METERS_PER_PIXEL = 0.0006;
+export const METERS_PER_PIXEL = 0.0006;
 const REST = 0.04, NEAREST = 0.008, FURTHEST = 0.32;
 /** 이만큼은 당겨야 칠 수 있다. 버튼을 누르다 실수로 치는 것을 막는다. */
 const ARM = 0.07;

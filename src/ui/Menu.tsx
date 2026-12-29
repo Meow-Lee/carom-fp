@@ -4,12 +4,14 @@ import { SETUPS } from '../../shared/setups.ts';
 import type { GameKind } from '../../shared/setups.ts';
 import type { Game, View } from '../game/game.ts';
 import { HEIGHT } from '../game/player.ts';
+import { TOUCH } from '../game/touch.ts';
 import { TARGET_RANGE as TARGET } from '../../shared/protocol.ts';
 import type { Net } from '../game/net.ts';
 import { MAX_PLAYERS } from '../../shared/rules/match.ts';
 import type { Level } from '../game/brain.ts';
 import type { Settings } from '../game/settings.ts';
 import { Choice, NumberField, Slider } from './fields.tsx';
+import { Feedback } from './Feedback.tsx';
 import { Online } from './Online.tsx';
 import { Result, Scoreboard } from './Scoreboard.tsx';
 
@@ -29,8 +31,7 @@ export function Menu({ game, net, view }: { game: Game; net: Net; view: View }) 
   return (
     <div className="menu">
       <h1>1인칭 당구</h1>
-      {TOUCH_ONLY && <TouchNotice />}
-      {view.software && !TOUCH_ONLY && <SlowNotice />}
+      {view.software && !TOUCH && <SlowNotice />}
       {settings.mode === 'online' ? <Online game={game} net={net} view={view} enter={() => void start()} /> : (
       <form onSubmit={e => { e.preventDefault(); submit(); }}>
       {match ? (
@@ -45,6 +46,27 @@ export function Menu({ game, net, view }: { game: Game; net: Net; view: View }) 
       {message && <p role="alert">{message}</p>}
       <Choice label="화질" value={settings.quality} options={{ auto: '자동', high: '높음', low: '낮음' }} onChange={quality => game.change({ quality })} />
       <Slider label="소리" min={0} max={1} value={settings.volume} onChange={volume => game.change({ volume })} />
+      <Feedback net={net} />
+      {TOUCH ? <Gestures /> : <Keys />}
+    </div>
+  );
+}
+
+function Gestures() {
+  return (
+      <dl>
+        <dt>화면 밀기</dt><dd>둘러보기. 엎드리면 겨냥합니다. 천천히 밀수록 세밀합니다</dd>
+        <dt>치러 가기</dt><dd>공 뒤로 걸어가 엎드리기</dd>
+        <dt>오른쪽 큐 자리</dt><dd>아래로 당겼다가 위로 밀어 치기. 빨리 밀수록 셉니다</dd>
+        <dt>공 그림</dt><dd>끌어서 당점 옮기기, 두 번 누르면 가운데</dd>
+        <dt>◀ ▶</dt><dd>누르고 있으면 아주 조금씩 겨냥</dd>
+        <dt>초크칠</dt><dd>거르면 삑사리가 납니다</dd>
+      </dl>
+  );
+}
+
+function Keys() {
+  return (
       <dl>
         <dt>WASD</dt><dd>걷기 / 엎드리면 당점 이동</dd>
         <dt>E</dt><dd>엎드리기, 일어나기</dd>
@@ -60,19 +82,6 @@ export function Menu({ game, net, view }: { game: Game; net: Net; view: View }) 
         <dt>R</dt><dd>경기가 끝난 뒤 다시 대결</dd>
         <dt>Esc</dt><dd>메뉴</dd>
       </dl>
-    </div>
-  );
-}
-
-/** 휴대폰과 태블릿에는 마우스를 붙잡는 기능이 없어 공을 칠 수 없다 */
-const TOUCH_ONLY = matchMedia('(pointer: coarse)').matches;
-
-function TouchNotice() {
-  return (
-    <div className="notice" role="note">
-      <b>PC의 마우스와 키보드가 필요합니다</b>
-      휴대폰이나 태블릿에서는 공을 칠 수 없습니다. 이 주소를 PC의 Chrome이나 Edge에서 열어 주세요.
-    </div>
   );
 }
 

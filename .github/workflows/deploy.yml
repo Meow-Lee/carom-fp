@@ -44,7 +44,17 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      - run: npx wrangler deploy
+      # 하던 경기가 끝나기를 기다린 뒤 서버를 바꾼다. 열쇠는 이미 있는 토큰으로 만들어 새 서버에도 올린다
+      - name: 점검을 알리고 경기가 끝나기를 기다린다
+        run: |
+          key=$(printf 'carom-update:%s' "$CLOUDFLARE_API_TOKEN" | sha256sum | cut -d ' ' -f 1)
+          echo "::add-mask::$key"
+          printf '{"UPDATE_KEY":"%s"}' "$key" > "$RUNNER_TEMP/secrets.json"
+          UPDATE_KEY="$key" node scripts/prepare-update.ts "$GAME_SERVER"
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          GAME_SERVER: ${{ vars.GAME_SERVER }}
+      - run: npx wrangler deploy --secrets-file "$RUNNER_TEMP/secrets.json"
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

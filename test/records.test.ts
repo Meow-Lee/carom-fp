@@ -1,3 +1,4 @@
+import { Feedback } from '../server/feedback.ts';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -100,7 +101,7 @@ describe('전적', () => {
 
 describe('경기에서 전적까지', () => {
   let dir: string, db: NodeDb, hub: Hub;
-  const open = () => { db = new NodeDb(join(dir, 'test.db')); hub = new Hub(new Players(db), new Records(db)); };
+  const open = () => { db = new NodeDb(join(dir, 'test.db')); hub = new Hub(new Players(db), new Records(db), new Feedback(db)); };
   const close = () => { hub.close(); db.close(); };
   beforeEach(() => { vi.useFakeTimers({ now: NOON }); dir = mkdtempSync(join(tmpdir(), 'carom-test-')); open(); });
   afterEach(() => { close(); vi.useRealTimers(); rmSync(dir, { recursive: true, force: true }); });

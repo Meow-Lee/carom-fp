@@ -1,6 +1,9 @@
 import { CHAT, cleanChat, maySpeak } from '../../shared/chat.ts';
 import type { ChatLine } from '../../shared/chat.ts';
 import { CLOSE_REPLACED, VERSION } from '../../shared/protocol.ts';
+import { cleanFeedback } from '../../shared/feedback.ts';
+import type { Note } from '../../shared/feedback.ts';
+import { TOUCH } from './touch.ts';
 import type { Condition } from '../../shared/condition.ts';
 import type { Profile, Ranking, Versus } from '../../shared/records.ts';
 import type { AvatarPose, ClientMsg, RoomOptions, RoomState, ServerMsg, ShotResult } from '../../shared/protocol.ts';
@@ -29,12 +32,18 @@ export interface NetView {
   room: RoomState | null;
   /** 이 방의 최근 채팅 */
   chat: Said[];
+  /** 곧 점검하거나 점검 중 */
+  maintenance: boolean;
   /** 끝난 방에서 상대가 나감 */
   closed: boolean;
   /** 마지막으로 받은 전적과 순위표 */
   profile: Profile | null;
   versus: Versus | null;
   ranking: Ranking | null;
+  /** 내가 보낸 의견의 상태 */
+  note: 'sending' | 'sent' | { error: string } | null;
+  owner: boolean;
+  inbox: Note[] | null;
 }
 
 export interface NetHandlers {
@@ -53,11 +62,13 @@ export interface NetHandlers {
 export class Net {
   handlers: NetHandlers | null = null;
   private ws: WebSocket | null = null;
-  private view: NetView = { status: 'off', nick: null, signingIn: false, newCode: null, error: '', invite: null, origin: null, room: null, chat: [], closed: false, profile: null, versus: null, ranking: null };
+  private view: NetView = { status: 'off', nick: null, signingIn: false, newCode: null, error: '', invite: null, origin: null, room: null, chat: [], maintenance: false, closed: false, profile: null, versus: null, ranking: null, note: null, owner: false, inbox: null };
   private listeners = new Set<() => void>();
   private spoken: number[] = [];
   private count = 0;
   private tries = 0;
+  /** 연결되면 보낼 의견. 의견 때문에만 연결했으면 보낸 뒤 끊는다 */
+  private pending: { text: string; hangUp: boolean; sentOn?: WebSocket | null } | null = null;
   private timer = 0;
   /** 초대 링크로 들어왔을 때의 방 번호 */
   private wanted = new URLSearchParams(location.search).get('room');
@@ -79,9 +90,10 @@ export class Net {
     ws.onopen = () => {
       this.tries = 0;
       const code = this.savedCode();
-      this.set({ status: 'open', error: '', signingIn: code !== null });
+      this.set({ status: 'open', error: '', maintenance: false, signingIn: code !== null });
       if (code) this.send({ type: 'hello', code, v: VERSION });
       if (this.wanted) this.send({ type: 'peek', room: this.wanted });
+      if (!code) this.flush();
     };
     ws.onmessage = e => this.receive(JSON.parse(String(e.data)) as ServerMsg);
     ws.onclose = e => {
@@ -110,6 +122,7 @@ export class Net {
   }
 
   register(nick: string): void { this.set({ error: '' }); this.send({ type: 'register', nick, v: VERSION }); }
+  rename(nick: string): void { this.set({ error: '' }); this.send({ type: 'rename', nick }); }
   signIn(code: string): void { this.set({ error: '', signingIn: true }); this.typed = code; this.send({ type: 'hello', code, v: VERSION }); }
   private typed: string | null = null;
 
@@ -122,6 +135,38 @@ export class Net {
     this.send({ type: 'chat', text });
     return null;
   }
+
+  /** 의견을 보낸다. 연습 중이라 연결이 없으면 잠깐 연결한다. */
+  sendNote(raw: string): void {
+    const text = cleanFeedback(raw);
+    if (!text) return;
+    this.set({ note: 'sending' });
+    this.pending = { text, hangUp: this.view.status === 'off' };
+    this.waiting = window.setTimeout(() => this.noted({ error: '서버에 연결하지 못했습니다. 잠시 뒤 다시 보내 주세요.' }), 10_000);
+    if (this.view.status === 'off') this.open(); else if (this.view.status === 'open' && !this.view.signingIn) this.flush();
+  }
+  private waiting = 0;
+  clearNote(): void { this.set({ note: null }); }
+
+  private flush(): void {
+    const { pending } = this;
+    if (!pending || pending.sentOn === this.ws) return;
+    pending.sentOn = this.ws;
+    this.send({ type: 'feedback', text: pending.text, touch: TOUCH });
+  }
+
+  private noted(note: NetView['note']): void {
+    const { pending } = this;
+    if (!pending) return;
+    clearTimeout(this.waiting);
+    this.pending = null;
+    this.set({ note });
+    if (pending.hangUp && !this.view.room && !this.staying) { this.dispose(); this.tries = 0; this.set({ status: 'off' }); }
+  }
+  /** 온라인 메뉴를 보고 있어 연결을 이어 간다 */
+  private staying = false;
+  /** 온라인을 쓰기 시작한다. */
+  enter(): void { this.staying = true; this.open(); }
 
   leave(): void {
     this.send({ type: 'leave' });
@@ -146,10 +191,15 @@ export class Net {
       case 'welcome':
         if (m.code) this.saveCode(m.code); else if (this.typed) this.saveCode(this.typed);
         this.typed = null;
-        return this.set({ nick: m.nick, origin: m.origin, signingIn: false, error: '', newCode: m.code ?? this.view.newCode });
+        this.set({ nick: m.nick, origin: m.origin, owner: m.owner, signingIn: false, error: '', newCode: m.code ?? this.view.newCode });
+        return this.flush();
       case 'denied':
+        if (m.reason === 'feedback') return this.noted({ error: m.message });
         this.typed = null;
-        return this.set({ error: m.message, signingIn: false });
+        this.set({ error: m.message, signingIn: false });
+        return this.flush();
+      case 'thanks': return this.noted('sent');
+      case 'inbox': return this.set({ inbox: m.notes });
       case 'info': return this.set({ invite: m });
       case 'gone':
         // 이미 내가 들어가 있는 방이면 없는 방으로 보이는 것이 정상이다
@@ -167,6 +217,7 @@ export class Net {
         if (room) this.set({ room: { ...room, seats: room.seats.map((s, i) => ({ ...s, connected: m.connected[i] ?? s.connected })) } });
         return this.handlers?.presence(m.connected, m.clock, m.paused);
       }
+      case 'maintenance': return this.set({ maintenance: m.on });
       case 'profile': return this.set({ profile: m.profile });
       case 'versus': return this.set({ versus: m.versus });
       case 'ranking': return this.set({ ranking: m.ranking });

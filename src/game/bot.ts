@@ -3,11 +3,12 @@ import type { Point } from '../../shared/physics/ball.ts';
 import type { AvatarPose } from '../../shared/protocol.ts';
 import { SETUPS } from '../../shared/setups.ts';
 import type { Plan, Question } from './brain.ts';
-import { around, riseFrom, takeStance } from './bridge.ts';
+import { riseFrom, takeStance } from './bridge.ts';
 import type { Stand } from './bridge.ts';
 import { CHALK_TIME } from './chalk.ts';
 import { HAKA_TIME } from './haka.ts';
 import { eyeHeight, stancePose, WALKWAY } from './player.ts';
+import { Route } from './route.ts';
 
 /** AI의 키(cm)와 걷는 속도(m/s) */
 export const BOT_HEIGHT = 176;
@@ -36,7 +37,7 @@ export class Bot {
   private plan: Plan | null = null;
   private stand: Stand | null = null;
   private act: { kind: 'chalk' | 'haka'; time: number } | null = null;
-  private route: { from: Point; to: Point; length: number; done: number } | null = null;
+  private route: Route | null = null;
   /** 이번 상대 차례에 이미 비켜섰는지 */
   private aside = false;
 
@@ -65,7 +66,7 @@ export class Bot {
       if (this.act.kind === 'chalk') this.orders.chalk();
       this.act = null;
     }
-    const heading = this.act ? null : this.walk(dt, s);
+    const heading = this.act ? null : this.walk(dt);
     if (this.state === 'idle') this.rest(s);
     else if (this.state === 'think' && this.plan && !this.act && this.time > PONDER) this.approach(this.plan, s);
     else if (this.state === 'aim' && this.time >= this.hold) {
@@ -120,20 +121,15 @@ export class Bot {
   }
 
   private go(to: Point, s: Situation): void {
-    const from = this.at, { table } = SETUPS[s.balls.length === 3 ? 'three' : 'four'];
-    let length = 0;
-    for (let i = 0, a = from; i < 24; i++) { const b = around(from, to, (i + 1) / 24, table); length += Math.hypot(b.x - a.x, b.y - a.y); a = b; }
-    this.route = length > 0.05 ? { from, to, length, done: 0 } : null;
+    if (Math.hypot(to.x - this.at.x, to.y - this.at.y) > 0.05) this.route = new Route([this.at, to], SETUPS[s.balls.length === 3 ? 'three' : 'four'].table, PACE);
   }
 
   /** 걷는 중이면 가는 방향을 돌려준다. */
-  private walk(dt: number, s: Situation): number | null {
-    const r = this.route;
-    if (!r) return null;
-    r.done = Math.min(1, r.done + PACE * dt / r.length);
+  private walk(dt: number): number | null {
+    if (!this.route) return null;
     const was = this.at;
-    this.at = around(r.from, r.to, r.done, SETUPS[s.balls.length === 3 ? 'three' : 'four'].table);
-    if (r.done === 1) this.route = null;
+    this.at = this.route.step(dt);
+    if (this.route.done) this.route = null;
     return Math.atan2(this.at.y - was.y, this.at.x - was.x);
   }
 }

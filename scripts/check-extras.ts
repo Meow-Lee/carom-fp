@@ -97,9 +97,9 @@ const party = withBrowser('edge', '1600,1000', async page => {
   await hold('KeyW', 700);
   await hold('KeyE');
   await wait(550);
-  await turn(1400);
+  await turn(1400); // 바로 앞에는 노란 공이 있어 살짝만 쳐도 닿는다
   await stroke(5);
-  await sees('AI가 도발합니다');
+  await sees('AI가 도발합니다').catch(async e => { await capture('haka-missing'); console.error(await text()); throw e; });
   for (const [name, ms] of [['haka-1', 900], ['haka-2', 1750], ['haka-3', 2200]] as const) { await wait(ms); await capture(name); }
   await until(async () => !(await text()).includes('도발'));
   expect(true, '내가 실수하면 AI가 하카를 춘다');

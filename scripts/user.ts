@@ -46,7 +46,11 @@ export function user({ send, run }: Page, shots?: string) {
       await send('Input.insertText', { text: value });
       await press();
     },
-    turn: async (dx: number, dy = 0) => { await mouse('mouseMoved', 800, 500); await mouse('mouseMoved', 800 + dx, 500 + dy); },
+    turn: async (dx: number, dy = 0) => {
+      // 창 밖으로 나가는 움직임은 브라우저가 버리므로 이벤트를 바로 만들어 보낸다
+      if (Math.abs(dx) > 700) return void await run(`document.querySelector('canvas').dispatchEvent(new MouseEvent('mousemove', { bubbles: true, movementX: ${dx}, movementY: ${dy} }))`);
+      await mouse('mouseMoved', 800, 500); await mouse('mouseMoved', 800 + dx, 500 + dy);
+    },
     /** 당겼다가 step만큼씩 밀어 친다. step이 클수록 세다 */
     stroke: async (step: number, drawn?: () => Promise<void>) => {
       let y = 300;

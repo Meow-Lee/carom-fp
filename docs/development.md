@@ -21,6 +21,7 @@ npm run check:cloud    # 빌드한 뒤 Cloudflare 실행 환경에서 결과와 
 npm run check:live     # 배포한 서버에서 샷의 결과, 응답 시간, 전적을 확인(뒤에 -- https://서버주소)
 npm run dev:cloud      # Cloudflare 실행 환경으로 켜기
 npm run share          # 이 PC의 게임을 임시 인터넷 주소로 열기(cloudflared 필요)
+npm run check:touch    # 휴대폰 크기의 화면을 손가락 입력으로 조작하고, PC 화면과 대결해 봄
 npm run check:party    # 채팅, 맥주, 세러머니, 삑사리, 난입이 온라인 두 화면에서 같은지 봄
 npm run check:four     # 네 브라우저로 4인 개인전, 도중에 빠지기, 2:2 팀전을 조작해 봄(-- --cloud면 Cloudflare 실행 환경)
 ```
@@ -30,6 +31,9 @@ npm run check:four     # 네 브라우저로 4인 개인전, 도중에 빠지기
 - `shared/physics`는 서버와 브라우저가 함께 쓴다. 양쪽 결과가 끝자리까지 같아야 하므로 `Math.sqrt`, `min`, `max`, `abs` 외의 `Math` 함수는 쓰지 않는다.
 - 조정할 계수는 `shared/physics/constants.ts`에 모여 있다. 바꾸면 `test/golden.ts`의 `EXPECTED`도 새 값으로 고친다.
 - 플레이어의 키(120~210cm)는 `src/game/player.ts`에서 눈높이로 바뀐다. 시점에만 쓰고 물리에는 넣지 않는다.
+- 휴대폰 조작은 `src/ui/Touch.tsx`(버튼과 큐 자리), `src/game/swipe.ts`(손놀림을 겨냥과 세기로 바꾸는 값), `src/game/touch.ts`(전체 화면, 화면 꺼짐 방지)에 있다. 주된 입력이 손가락인 기기(`pointer: coarse`)에서만 켜진다. 겨냥 속도나 세기가 맞지 않으면 `swipe.ts`의 값을 고친다.
+- 의견은 `server/feedback.ts`가 DB에 최근 1000개까지 저장한다. 주소 하나에서 한 시간에 5개까지 받는다. `Admin`으로 접속한 사람만 메뉴에서 보고 지울 수 있다. `Admin`은 서버가 켜질 때 스스로 만들어 두고, 아무도 새로 만들거나 그 이름으로 바꿀 수 없다. 주인은 온라인의 복구 코드 칸에 주인 코드를 넣어 들어간다. 코드는 `node scripts/owner-code.ts`로 만들며 `data/owner-code.txt`(git에 올리지 않음)에 남는다. 출력된 해시를 `wrangler.jsonc`의 `OWNER_HASH`(Node에서는 환경 변수)에 넣고 배포한다. 코드를 잃어버렸거나 저장소를 복사해 따로 운영할 때도 새로 만들어 바꾼다.
+- 닉네임은 방 밖에서 한 시간에 다섯 번까지 바꿀 수 있다. 전적은 번호로 이어져 있어 그대로 남는다.
 - 규칙은 `shared/rules`에 있다. `judge.ts`가 샷 하나를 판정하고 `match.ts`가 점수, 이닝, 후구, 승패를 정한다. 사람(`players`)과 편(`sides`)이 따로 있고, 점수와 목표는 편이 가진다. 개인전은 한 사람이 한 편이다. 후구는 편이 둘일 때만 있고, 셋 이상이면 두 수구를 차례마다 번갈아 쓴다.
 - **브라우저의 그래픽 가속을 켜고 쓰는 것을 전제로 한다.** Chrome과 Edge는 설정 → 시스템 → "가능한 경우 그래픽 가속 사용"을 켜고 브라우저를 다시 시작한다. 게임 중 `F`를 누르면 초당 화면 수와 그래픽 장치 이름이 보인다. `Basic Render Driver`나 `SwiftShader`가 보이면 가속이 꺼진 상태이고, 메뉴에도 안내가 뜬다.
 - 맥주와 취기는 `shared/condition.ts`, 초크와 삑사리 확률은 `shared/chalk.ts`에서 조정한다. 삑사리는 서버가 정한다. 내 화면에서 샷이 늦게 출발하지 않게 서버가 다음 샷의 난수(`luck`)를 미리 보내고 양쪽이 같은 계산을 한다. 화면에는 보이지 않지만 통신 내용을 뜯어보는 사람은 미리 알 수 있다.
@@ -50,7 +54,7 @@ npm run check:four     # 네 브라우저로 4인 개인전, 도중에 빠지기
 `main`에 푸시하면 GitHub Actions가 검사하고, 모두 통과했을 때만 서버(Cloudflare Workers), 화면(GitHub Pages) 순서로 올린다(`.github/workflows/deploy.yml`). **무료 플랜만 쓴다.** 한도를 넘으면 청구되지 않고 오류가 나며, 매일 오전 9시(한국 시각)에 풀린다.
 
 - 플레이어가 여는 화면은 GitHub Pages에 있고 `VITE_SERVER`로 받은 서버 주소의 `/ws`에 접속한다. 서버는 `wrangler.jsonc`의 `PAGE_ORIGIN`과 자기 주소에서 연 화면만 받는다. Cloudflare 주소에도 같은 화면이 있어 예비로 쓸 수 있다. 방과 전적은 Durable Object 하나가 맡는다. 게임 규칙과 방은 Node 서버와 같은 `server/` 코드를 쓰고, 접속부와 DB 연결만 다르다(`server/app.ts`와 `worker/index.ts`, `server/db-node.ts`와 `worker/db.ts`).
-- 배포하면 진행 중인 경기가 끊긴다.
+- 서버를 바꾸면 진행 중인 경기가 끊긴다. 그래서 배포 작업이 먼저 `scripts/prepare-update.ts`로 점검을 알린다. 서버는 새 경기를 막고, 하던 경기가 끝나면(최대 5분) 바뀐다. 배포가 실패하면 10분 뒤 저절로 풀린다. 알릴 때 쓰는 열쇠(`UPDATE_KEY`)는 `CLOUDFLARE_API_TOKEN`에서 계산해 배포할 때마다 올리므로 따로 정하지 않는다. 토큰을 바꾼 직후의 배포는 열쇠가 달라 알리지 못하고 바로 바꾼다.
 - 배포한 뒤에는 `npm run check:live -- https://서버주소`로 샷의 결과, 응답 시간, 전적을 확인하고, `npm run check:online -- https://meow-lee.github.io/carom-fp/`로 두 브라우저의 대결을 확인한다. 실제 DB에 `점검봇1`, `점검봇2`를 만들어 두고 다시 쓴다(복구 코드는 `data/live-check.json`).
 - GitHub Pages는 보안 헤더를 붙일 수 없어, 빌드할 때 `public/_headers`의 정책을 `index.html`에도 적는다(`vite.config.ts`).
 - 처음 한 번 저장소에 값 세 개를 넣고, Settings → Pages에서 배포 방식을 GitHub Actions로 고른다. 비밀 값은 명령을 실행하면 물어본다.

@@ -20,12 +20,13 @@ export function Online({ game, net, view, enter }: Props) {
   const records = n.nick && !n.newCode && (
     <>
       <button type="button" className="plain" onClick={() => setBook(!book)}>전적과 순위표</button>
-      {book && <Book net={net} start={n.room?.options.kind ?? view.settings.kind} close={() => setBook(false)} />}
+      {book && <Book key={n.nick} net={net} start={n.room?.options.kind ?? view.settings.kind} close={() => setBook(false)} />}
     </>
   );
   const mode = <ModeChoice value="online" change={p => game.change(p)} />;
   if (n.status === 'replaced') return <>{mode}<p className="plain">다른 창에서 접속해 여기서는 멈췄습니다.</p><button type="button" onClick={() => net.takeBack()}>이 창에서 계속하기</button></>;
   if (n.room) return <><Lost n={n} /><InRoom net={net} n={n} view={view} enter={enter} />{!n.closed && <Talk net={net} n={n} />}{(!view.match || view.match.winner !== null) && records}{n.error && <p role="alert">{n.error}</p>}</>;
+  if (n.maintenance) return <>{mode}<p className="plain" role="status">점검 중입니다. 끝나면 저절로 연결됩니다. 혼자 연습과 AI 상대는 지금도 할 수 있습니다.</p></>;
   if (n.status !== 'open') return <>{mode}<p className="plain">{n.status === 'retry' ? '서버에 연결하지 못했습니다. 다시 시도하는 중입니다.' : '서버에 연결하는 중입니다.'}</p></>;
   return (
     <>
@@ -33,15 +34,18 @@ export function Online({ game, net, view, enter }: Props) {
       {n.newCode ? <NewCode code={n.newCode} done={() => net.codeSeen()} />
         : !n.nick ? <SignIn net={net} n={n} />
           : n.invite ? <Join game={game} net={net} view={view} invite={n.invite} />
-            : <Create game={game} net={net} view={view} nick={n.nick} />}
+            : <Create game={game} net={net} view={view} nick={n.nick} owner={n.owner} />}
       {records}
       {n.error && <p role="alert">{n.error}</p>}
     </>
   );
 }
 
+/** 방에 있는 사람에게 보이는 점검 예고 */
+export const SOON = '곧 점검합니다. 이 경기가 끝나면 온라인이 잠시 멈춥니다(최대 5분 뒤).';
+
 function Lost({ n }: { n: NetView }) {
-  return n.status === 'open' ? null : <p role="alert">서버와 연결이 끊겼습니다. 다시 연결하는 중입니다.</p>;
+  return n.status === 'open' ? n.maintenance && <p role="alert">{SOON}</p> : <p role="alert">서버와 연결이 끊겼습니다. 다시 연결하는 중입니다.</p>;
 }
 
 function SignIn({ net, n }: { net: Net; n: NetView }) {
@@ -82,14 +86,38 @@ function Copy({ text }: { text: string }) {
   return <button type="button" className="plain" onClick={() => void copy()}>{done || '복사'}</button>;
 }
 
-function Create({ game, net, view, nick }: { game: Game; net: Net; view: View; nick: string }) {
+function Rename({ net, nick, close }: { net: Net; nick: string; close: () => void }) {
+  const [next, setNext] = useState(nick);
+  return (
+    <form onSubmit={e => { e.preventDefault(); if (next.trim() === nick) close(); else net.rename(next); }}>
+      <label htmlFor="rename">새 닉네임</label>
+      <span className="row"><input id="rename" type="text" maxLength={12} required autoFocus value={next} onChange={e => setNext(e.target.value)} /><button type="submit">바꾸기</button><button type="button" className="plain" onClick={close}>취소</button></span>
+      <small>전적과 복구 코드는 그대로입니다. 상대의 전적에도 새 닉네임으로 보입니다.</small>
+    </form>
+  );
+}
+
+/** 접속한 닉네임과 그 설정. 바꾸면 닉네임이 key라서 처음 모습으로 돌아간다. */
+function Account({ net, nick, owner }: { net: Net; nick: string; owner: boolean }) {
+  const [doing, setDoing] = useState<'rename' | 'reissue' | null>(null);
+  return (
+    <>
+      <p className="plain"><b>{nick}</b> 님으로 접속했습니다.</p>
+      {owner ? null : doing === 'rename' ? <Rename net={net} nick={nick} close={() => setDoing(null)} />
+        : doing === 'reissue' ? <span className="row"><small>예전 복구 코드는 바로 쓸 수 없게 됩니다.</small><button type="button" className="plain" onClick={() => net.send({ type: 'reissue' })}>새로 받기</button><button type="button" className="plain" onClick={() => setDoing(null)}>취소</button></span>
+          : <span className="row"><button type="button" className="plain" onClick={() => setDoing('rename')}>닉네임 바꾸기</button><button type="button" className="plain" onClick={() => setDoing('reissue')}>복구 코드 다시 받기</button></span>}
+    </>
+  );
+}
+
+function Create({ game, net, view, nick, owner }: { game: Game; net: Net; view: View; nick: string; owner: boolean }) {
   const { settings } = view, { kind, seconds, ranked } = settings;
   const options: RoomOptions = ranked ? { kind, seconds: seconds || 40, ...RANKED_OPTIONS } : { kind, rules: settings.rules, seconds, ranked: false, size: settings.size, team: settings.size === 4 && settings.team };
   const min = ranked ? RANKED.minTarget : TARGET_RANGE.min;
-  const [asking, setAsking] = useState(false);
   return (
+    <>
+    <Account key={nick} net={net} nick={nick} owner={owner} />
     <form onSubmit={e => { e.preventDefault(); net.send({ type: 'create', options, target: Math.max(min, settings.target[kind]), height: settings.height }); }}>
-      <p className="plain"><b>{nick}</b> 님으로 접속했습니다.</p>
       <Choice label="종목" value={kind} options={{ three: SETUPS.three.name, four: SETUPS.four.name }} onChange={k => game.change({ kind: k })} />
       <Choice label="경기 종류" value={ranked ? 'ranked' : 'free'} options={{ free: '자유 경기', ranked: '공식 경기' }} onChange={v => game.change({ ranked: v === 'ranked' })} />
       {ranked && <small>순위에 반영됩니다. 1:1로만 하고, 둘의 목표 점수가 같고, 구경꾼이 난입하지 않습니다.{kind === 'four' && ' 마지막은 3쿠션으로 끝냅니다.'}</small>}
@@ -98,10 +126,8 @@ function Create({ game, net, view, nick }: { game: Game; net: Net; view: View; n
       <Choice label="샷 제한 시간" value={String(options.seconds)} options={Object.fromEntries(SHOT_SECONDS.filter(s => s || !ranked).map(s => [String(s), s ? `${s}초` : '없음']))} onChange={s => game.change({ seconds: Number(s) })} />
       {!ranked && kind === 'four' && <FourRules rules={settings.rules} change={p => game.change(p)} />}
       <button type="submit">방 만들기</button>
-      {asking
-        ? <span className="row"><small>예전 복구 코드는 바로 쓸 수 없게 됩니다.</small><button type="button" className="plain" onClick={() => net.send({ type: 'reissue' })}>새로 받기</button></span>
-        : <button type="button" className="plain" onClick={() => setAsking(true)}>복구 코드 다시 받기</button>}
     </form>
+    </>
   );
 }
 

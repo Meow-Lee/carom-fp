@@ -80,7 +80,7 @@ await withBrowser('chrome', '1280,900', host => withBrowser('edge', '1280,900', 
   await play(b);
   Math.random = () => random() * 0.0005;
   await play(a);
-  await until(async () => (await b.text()).includes('E 엎드리기'), 15);
+  await until(async () => /E 엎드리기|가까이 걸어가세요/.test(await b.text()), 15);
   Math.random = () => 0.5 + random() * 0.4;
   await play(b);
   await play(a, false, true);

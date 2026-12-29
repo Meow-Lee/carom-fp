@@ -33,6 +33,6 @@ export function App() {
 function Overlay({ game, net }: { game: Game; net: Net }) {
   const view = useSyncExternalStore(game.subscribe, game.getView);
   const online = view.settings.mode === 'online';
-  useEffect(() => { if (online) net.open(); }, [net, online]);
+  useEffect(() => { if (online) net.enter(); }, [net, online]);
   return view.playing ? <Hud view={view} net={net} game={game} /> : <Menu game={game} net={net} view={view} />;
 }

@@ -4,9 +4,31 @@ import { useSyncExternalStore } from 'react';
 import type { Game, View } from '../game/game.ts';
 import type { Net, NetView } from '../game/net.ts';
 import { Feed } from './Chat.tsx';
-import { answers, away, gone, Standing } from './Online.tsx';
+import { answers, away, gone, SOON, Standing } from './Online.tsx';
 import { Result, Scoreboard } from './Scoreboard.tsx';
 import { SpinPad } from './SpinPad.tsx';
+import { Touch } from './Touch.tsx';
+import { TOUCH } from '../game/touch.ts';
+
+/** 버튼이 보이므로 키 이름 없이 알려 준다. */
+function touchHint(v: View, n: NetView): string {
+  if (v.act === 'haka') return '세러머니 중';
+  if (v.act === 'beer') return '마시는 중';
+  if (v.act === 'chalk') return '초크칠하는 중';
+  if (v.match && v.match.winner !== null) {
+    if (!v.online || !n.room) return '';
+    if (n.closed) return gone(n.room);
+    const { asked, silent } = answers(n.room);
+    return n.room.rematch[v.you] ? `${silent} 님의 답을 기다리는 중` : asked ? `${asked} 님이 다시 하자고 합니다` : '';
+  }
+  if (v.waiting) return '서버의 판정을 기다리는 중';
+  if (v.moving) return v.miscue ? '삑사리!' : '';
+  if (v.match?.players[v.you].gone) return `구경하는 중입니다. ${v.match.players[v.match.turn].name} 님 차례`;
+  if (v.match && v.match.turn !== v.you) return v.online ? `${v.match.players[v.match.turn].name} 님이 칠 차례입니다` : 'AI가 칠 차례입니다';
+  if (v.going) return '';
+  if (v.mode === 'walk') return `${v.match?.ball === 1 ? '노란 공' : '흰 공'}을 칠 차례입니다`;
+  return v.stroke ? '위로 밀면 칩니다. 떼면 그만둡니다' : '화면을 밀어 겨냥하고, 오른쪽에서 당겼다가 밀어 치세요';
+}
 
 function hint(v: View, n: NetView): string {
   if (v.act === 'haka') return '세러머니 중  ·  움직이면 그만둡니다';
@@ -48,11 +70,12 @@ export function Hud({ view, net, game }: { view: View; net: Net; game: Game }) {
   const speed = view.stroke ? view.strokeSpeed : view.lastSpeed;
   return (
     <div className="hud">
-      {view.mode === 'walk' && !over && <i className="dot" />}
+      {TOUCH && <Touch game={game} view={view} n={n} />}
+      {view.mode === 'walk' && !over && !TOUCH && <i className="dot" />}
       {match && !over && <Scoreboard match={match} />}
       {over && view.act !== 'haka' && <Result match={match} ending={view.online ? n.room?.ending : null}>{view.online && n.room && <Standing room={n.room} />}</Result>}
-      {!over && view.online && (n.status !== 'open' || missing) && (
-        <p className="alert" role="alert">{n.status !== 'open' ? '서버와 연결이 끊겼습니다. 다시 연결하는 중입니다.' : `${missing} 님의 연결이 끊겨 기다리는 중입니다.`}</p>
+      {!over && view.online && (n.status !== 'open' || missing || n.maintenance) && (
+        <p className="alert" role="alert">{n.status !== 'open' ? '서버와 연결이 끊겼습니다. 다시 연결하는 중입니다.' : missing ? `${missing} 님의 연결이 끊겨 기다리는 중입니다.` : SOON}</p>
       )}
       {view.clock !== null && <p className={`clock ${view.clock <= 10 ? 'hurry' : ''}`}>{view.clock}{view.paused && <small>멈춤</small>}</p>}
       {view.notice && <p className="event" role="status">{view.notice}</p>}
@@ -62,7 +85,7 @@ export function Hud({ view, net, game }: { view: View; net: Net; game: Game }) {
           {match && <small>{view.finishing ? `${match.players[match.turn].name}: 3쿠션으로 마무리하세요` : `${!view.online && match.turn === view.you ? '내' : match.players[match.turn].name} 차례`}</small>}
         </div>
       )}
-      <p className="hint">{hint(view, n)}</p>
+      <p className="hint">{TOUCH ? touchHint(view, n) : hint(view, n)}</p>
       {view.online && <Feed net={net} n={n} typing={view.typing} done={() => game.setTyping(false)} />}
       {view.stats && <p className="stats">{view.stats}</p>}
       <div className="corner">
@@ -73,8 +96,8 @@ export function Hud({ view, net, game }: { view: View; net: Net; game: Game }) {
           </div>
         )}
         {!over && <Chalk view={view} />}
-        {view.mode === 'stance' && <SpinPad side={view.side} top={view.top} lift={view.lift} />}
-        {view.canUndo && !view.stroke && <small>Z 되돌리기 · R 처음 배치</small>}
+        {view.mode === 'stance' && <SpinPad side={view.side} top={view.top} lift={view.lift} pick={TOUCH ? (side, top) => game.setTip(side, top) : undefined} />}
+        {view.canUndo && !view.stroke && !TOUCH && <small>Z 되돌리기 · R 처음 배치</small>}
       </div>
     </div>
   );
@@ -87,7 +110,7 @@ function Chalk({ view }: { view: View }) {
     <div className={`chalk ${low ? 'low' : ''}`}>
       {view.drunk > 0 && <span>취기 {view.drunk}초</span>}
       <label>초크 <meter min={0} max={CHALK.worst} low={CHALK.worst - CHALK.safe - 2} high={CHALK.worst - CHALK.safe} optimum={CHALK.worst} value={left} /></label>
-      {low && <small>{view.mode === 'stance' ? `삑사리 확률 ${view.risk}%` : 'Q를 눌러 초크칠하세요'}</small>}
+      {low && <small>{view.mode === 'stance' ? `삑사리 확률 ${view.risk}%` : TOUCH ? '초크칠하세요' : 'Q를 눌러 초크칠하세요'}</small>}
     </div>
   );
 }

@@ -1,6 +1,8 @@
 // 서버와 브라우저가 주고받는 메시지. 서버는 parseClient를 통과한 것만 믿는다.
 import { CHAT } from './chat.ts';
 import type { ChatLine } from './chat.ts';
+import { FEEDBACK } from './feedback.ts';
+import type { Note } from './feedback.ts';
 import type { Condition } from './condition.ts';
 import type { Point } from './physics/ball.ts';
 import { CUE } from './physics/constants.ts';
@@ -55,6 +57,8 @@ export type ClientMsg =
   | { type: 'register'; nick: string; v: number }
   | { type: 'hello'; code: string; v: number }
   | { type: 'reissue' }
+  /** 닉네임 바꾸기. 성공하면 welcome이 다시 온다 */
+  | { type: 'rename'; nick: string }
   | { type: 'create'; options: RoomOptions; target: number; height: number }
   | { type: 'peek'; room: string }
   | { type: 'join'; room: string; target: number; height: number }
@@ -75,7 +79,12 @@ export type ClientMsg =
   | { type: 'profile'; kind: GameKind }
   | { type: 'versus'; kind: GameKind; nick: string }
   | { type: 'ranking'; kind: GameKind }
-  | { type: 'pose'; pose: AvatarPose };
+  | { type: 'pose'; pose: AvatarPose }
+  /** 의견 보내기. 접속하지 않아도 된다 */
+  | { type: 'feedback'; text: string; touch: boolean }
+  /** 주인만: 받은 의견 보기와 지우기 */
+  | { type: 'inbox' }
+  | { type: 'discard'; id: number };
 
 export type Phase = 'waiting' | 'aim' | 'rolling' | 'over';
 /** complete: 끝까지 침. resign: 기권. left: 돌아오지 않음 */
@@ -128,8 +137,8 @@ export interface ShotResult {
 
 export type ServerMsg =
   /** origin: 초대 링크에 쓸 주소. null이면 지금 연 주소 */
-  | { type: 'welcome'; nick: string; code: string | null; origin: string | null }
-  | { type: 'denied'; reason: 'code' | 'nick' | 'busy' | 'room' | 'version'; message: string }
+  | { type: 'welcome'; nick: string; code: string | null; origin: string | null; /** 의견을 볼 수 있는 주인 */ owner: boolean }
+  | { type: 'denied'; reason: 'code' | 'nick' | 'busy' | 'room' | 'version' | 'maintenance' | 'feedback'; message: string }
   | { type: 'info'; room: string; host: string; options: RoomOptions; target: number; /** 이미 들어온 사람 수 */ count: number }
   | { type: 'gone'; room: string }
   | { type: 'state'; state: RoomState }
@@ -147,6 +156,11 @@ export type ServerMsg =
   | { type: 'ranking'; ranking: Ranking }
   | { type: 'pose'; by: number; pose: AvatarPose }
   | { type: 'closed' }
+  /** 곧 서버를 바꾸므로 새 경기를 시작할 수 없다. 하던 경기는 끝까지 할 수 있다 */
+  | { type: 'maintenance'; on: boolean }
+  /** 의견을 저장했다 */
+  | { type: 'thanks' }
+  | { type: 'inbox'; notes: Note[] }
   /** 연결이 살아 있는지 묻는다. 브라우저의 타이머는 숨은 탭에서 느려지므로 서버가 먼저 묻는다. */
   | { type: 'beat' };
 
@@ -196,10 +210,13 @@ export function parseClient(raw: string): ClientMsg | null {
   if (!isObj(m)) return null;
   switch (m.type) {
     case 'register': return text(m.nick, 40) ? { type: 'register', nick: m.nick, v: Number(m.v) } : null;
+    case 'rename': return text(m.nick, 40) ? { type: 'rename', nick: m.nick } : null;
     case 'hello': return text(m.code, 60) ? { type: 'hello', code: m.code, v: Number(m.v) } : null;
-    case 'reissue': case 'start': case 'teams': case 'leave': case 'resign': case 'rematch': case 'taunt': case 'drink': case 'chalk': case 'beat': return { type: m.type };
+    case 'reissue': case 'start': case 'teams': case 'leave': case 'resign': case 'rematch': case 'taunt': case 'drink': case 'chalk': case 'beat': case 'inbox': return { type: m.type };
     // 이모지 하나가 여러 글자로 세어질 수 있어 넉넉히 받고, 방에서 줄인다
     case 'chat': return text(m.text, CHAT.length * 4) ? { type: 'chat', text: m.text } : null;
+    case 'feedback': return text(m.text, FEEDBACK.length * 4) && typeof m.touch === 'boolean' ? { type: 'feedback', text: m.text, touch: m.touch } : null;
+    case 'discard': return typeof m.id === 'number' && Number.isSafeInteger(m.id) ? { type: 'discard', id: m.id } : null;
     case 'peek': return text(m.room, 12) ? { type: 'peek', room: m.room } : null;
     case 'create': {
       const options = readOptions(m.options);

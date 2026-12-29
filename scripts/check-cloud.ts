@@ -8,6 +8,7 @@ import { minCueLift } from '../shared/cue-lift.ts';
 import type { Point } from '../shared/physics/ball.ts';
 import type { Shot } from '../shared/physics/cue.ts';
 import { simulate } from '../shared/physics/simulate.ts';
+import { hashCode } from '../server/players.ts';
 import { RANKED_OPTIONS, VERSION } from '../shared/protocol.ts';
 import type { ClientMsg, ServerMsg } from '../shared/protocol.ts';
 import { openingBalls, SETUPS } from '../shared/setups.ts';
@@ -15,7 +16,7 @@ import { remove, startCloud } from './cloud.ts';
 import { until } from './browser.ts';
 import { checklist, wait } from './user.ts';
 
-const { expect, finish } = checklist(100);
+const { expect, finish } = checklist(110);
 type Msg<T extends ServerMsg['type']> = Extract<ServerMsg, { type: T }>;
 
 async function enter(url: string) {
@@ -33,8 +34,9 @@ async function enter(url: string) {
   return c;
 }
 
+const OWNER_CODE = 'AAAA-1111-AAAA-1111-AAAA';
 const data = mkdtempSync(join(tmpdir(), 'carom-cloud-'));
-let cloud = await startCloud(data);
+let cloud = await startCloud(data, undefined, ['--var', 'UPDATE_KEY:test-key', '--var', `OWNER_HASH:${hashCode(OWNER_CODE)}`]);
 try {
   const page = await fetch(cloud.url.replace('localhost', '127.0.0.1'));
   expect(page.headers.get('content-security-policy')?.includes("frame-ancestors 'none'"), '화면 파일과 보안 헤더');
@@ -46,6 +48,12 @@ try {
   });
   expect(!await from('https://evil.example') && !await from('https://meow-lee.github.io.evil.example'), '다른 사이트의 접속은 막는다');
   expect(await from('https://meow-lee.github.io'), 'GitHub Pages에서 연 화면의 접속은 받는다');
+
+  const owner = await enter(cloud.url);
+  const refused = await owner.ask({ type: 'register', nick: 'Admin', v: VERSION }, 'denied');
+  const welcome = await owner.ask({ type: 'hello', code: OWNER_CODE, v: VERSION }, 'welcome');
+  expect(refused.reason === 'nick' && welcome.owner && welcome.nick === 'Admin', 'Admin은 만들 수 없고 주인 코드로만 들어간다');
+  owner.ws.close();
 
   // 주소 하나에서 한 시간에 만들 수 있는 닉네임이 20개라 방은 10개까지다.
   // 방 여러 개에서 나란히 쳐서 결과를 Node의 계산과 비교한다
@@ -95,6 +103,15 @@ try {
     await wait(100);
   }
   expect(String(rated) === 'true,true,true,false', `하루 세 판까지만 순위에 반영: ${rated}`);
+
+  // 점검 예고: 열쇠가 있어야 하고, 하던 경기는 끝까지 하되 새 경기는 막는다
+  const prepare = (key: string) => fetch(new URL('/prepare-update', page.url), { method: 'POST', headers: { authorization: `Bearer ${key}` } });
+  expect((await prepare('wrong')).status === 403 && !a.last('maintenance'), '열쇠가 틀리면 점검을 시작하지 않는다');
+  const before = (await (await prepare('test-key')).json() as { playing: number }).playing;
+  await until(() => a.last('maintenance')?.on);
+  await a.ask({ type: 'resign' }, 'state');
+  const { reason } = await a.ask({ type: 'rematch' }, 'denied'), after = (await (await prepare('test-key')).json() as { playing: number }).playing;
+  expect(before === 1 && after === 0 && reason === 'maintenance', `점검 예고: 하던 경기 ${before} → ${after}, 새 경기는 막는다`);
 
   await cloud.close();
   cloud = await startCloud(data);

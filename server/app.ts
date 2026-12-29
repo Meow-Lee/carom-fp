@@ -9,6 +9,7 @@ import { createGzip } from 'node:zlib';
 import { WebSocketServer } from 'ws';
 import { keepBackups } from './backup.ts';
 import { NodeDb } from './db-node.ts';
+import { Feedback } from './feedback.ts';
 import { Hub } from './hub.ts';
 import { Players } from './players.ts';
 import { Records } from './records.ts';
@@ -30,6 +31,8 @@ export interface AppOptions {
   backups?: string;
   /** 앞단 서버가 접속자의 주소를 적어 주는 헤더. 앞단이 없을 때 쓰면 주소를 속일 수 있다. */
   ipHeader?: string;
+  /** 주인 코드의 해시. scripts/owner-code.ts로 만든다 */
+  ownerHash?: string;
 }
 export interface App {
   url: string;
@@ -60,7 +63,7 @@ async function sendFile(req: IncomingMessage, res: ServerResponse): Promise<void
 export async function startApp(o: AppOptions): Promise<App> {
   const db = new NodeDb(o.db);
   const stopBackups = o.backups ? keepBackups(db, o.backups) : () => {};
-  const hub = new Hub(new Players(db), new Records(db));
+  const hub = new Hub(new Players(db), new Records(db), new Feedback(db), o.ownerHash);
   let page: (req: IncomingMessage, res: ServerResponse) => unknown = (req, res) => sendFile(req, res).catch(e => { console.error(e); res.destroy(); });
   const http = createServer((req, res) => {
     // 배포한 곳에서 서버가 살아 있는지 확인하는 주소

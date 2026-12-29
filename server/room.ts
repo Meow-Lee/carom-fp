@@ -398,6 +398,9 @@ export class Room {
 
   // ---- 전송 ----
 
+  /** 접속해 있는 사람이 경기를 하고 있는지 */
+  get busy(): boolean { return this.playing && this.members.some(s => s.connected); }
+
   private get playing(): boolean { return this.phase === 'aim' || this.phase === 'rolling'; }
   private slot(id: number): Slot { return this.slots.find(s => s.player.id === id)!; }
   private all(msg: ServerMsg): void { for (const s of this.slots) if (s.connected) this.send(s.player.id, msg); }

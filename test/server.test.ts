@@ -3,8 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
 import { HEADERS, startApp } from '../server/app.ts';
 import { NodeDb } from '../server/db-node.ts';
-import { BEAT, Hub, MAX_MISSED } from '../server/hub.ts';
-import { cleanNick, Players } from '../server/players.ts';
+import { BEAT, DRAIN_LIMIT, Hub, MAX_MISSED } from '../server/hub.ts';
+import { cleanNick, hashCode, isReserved, Players } from '../server/players.ts';
+import { Feedback } from '../server/feedback.ts';
 import { Records } from '../server/records.ts';
 import { AWAY_LIMIT } from '../server/room.ts';
 import { CHAT, cleanChat } from '../shared/chat.ts';
@@ -61,6 +62,23 @@ describe('플레이어', () => {
     expect(p.find(a.code)).toBeNull();
     expect(p.find(code)).toEqual(a.player);
   });
+  it('닉네임을 바꿔도 코드는 그대로고, 남의 닉네임으로는 바꿀 수 없다', () => {
+    const p = players(), a = p.register('Kim')!, b = p.register('민수')!;
+    expect(p.rename(b.player.id, 'KIM')).toBeNull();
+    expect(p.rename(a.player.id, 'KIM')).toEqual({ id: a.player.id, nick: 'KIM' });
+    expect(p.rename(b.player.id, '철수')!.nick).toBe('철수');
+    expect(p.find(b.code)!.nick).toBe('철수');
+    expect(p.register('민수')).not.toBeNull();
+  });
+  it('주인의 닉네임은 정해진 코드로만 들어온다', () => {
+    const p = players(), early = p.register('admin')!, id = p.reserveOwner(hashCode('AAAA-1111'));
+    expect(p.find(early.code)).toBeNull();
+    expect(p.find('aaaa1111')!.id).toBe(id);
+    expect(p.reserveOwner(hashCode('BBBB-2222'))).toBe(id);
+    expect(p.find('AAAA-1111')).toBeNull();
+    expect(['Admin', 'ＡＤＭＩＮ', 'ad-min', '운영자', '관리자_'].every(isReserved)).toBe(true);
+    expect(['민수', 'Adminton'].some(isReserved)).toBe(false);
+  });
   it('쓸 수 없는 닉네임을 거른다', () => {
     expect([cleanNick(' 민수 '), cleanNick('a'), cleanNick('<b>x'), cleanNick('가'.repeat(13)), cleanNick('a b')]).toEqual(['민수', null, null, null, null]);
   });
@@ -89,7 +107,7 @@ describe('채팅 다듬기', () => {
 
 describe('온라인 경기', () => {
   let hub: Hub;
-  beforeEach(() => { vi.useFakeTimers(); const db = new NodeDb(':memory:'); hub = new Hub(new Players(db), new Records(db)); });
+  beforeEach(() => { vi.useFakeTimers(); const db = new NodeDb(':memory:'); hub = new Hub(new Players(db), new Records(db), new Feedback(db)); });
   afterEach(() => { hub.close(); vi.useRealTimers(); });
 
   function game(options: object = OPTIONS, target = 5) {
@@ -357,6 +375,66 @@ describe('온라인 경기', () => {
     b.send({ type: 'join', room: a.state().room, target: 5, height: 170 });
     expect(b.last('chats').lines).toEqual([{ nick: '민수', text: '기다리는 중' }]);
   });
+  it('닉네임은 방 밖에서 한 시간에 다섯 번까지 바꾼다', () => {
+    const a = client(hub, '8'), b = client(hub, '9');
+    a.send({ type: 'register', nick: '민수', v: VERSION }); b.send({ type: 'register', nick: '영희', v: VERSION });
+    for (const nick of ['영희', 'admin', 'x']) { a.send({ type: 'rename', nick }); expect(a.last('denied').reason).toBe('nick'); }
+    expect(a.last('welcome').nick).toBe('민수');
+    a.send({ type: 'rename', nick: '철수' });
+    expect(a.last('welcome')).toMatchObject({ nick: '철수', code: null });
+    a.send({ type: 'create', options: OPTIONS, target: 5, height: 170 });
+    expect(a.state().seats[0].nick).toBe('철수');
+    a.send({ type: 'rename', nick: '지우' });
+    expect(a.last('denied').message).toContain('방에서 나온 뒤');
+    a.send({ type: 'leave' });
+    for (let i = 0; i < 5; i++) a.send({ type: 'rename', nick: `철수${i}` });
+    expect([a.last('denied').reason, a.last('welcome').nick]).toEqual(['busy', '철수3']);
+  });
+  it('의견은 누구나 보낼 수 있고 주인만 보고 지운다', () => {
+    const db = new NodeDb(':memory:'), code = 'AAAA-1111', hub = new Hub(new Players(db), new Records(db), new Feedback(db), hashCode(code));
+    const guest = client(hub, '5'), owner = client(hub, '6'), other = client(hub, '7');
+    guest.send({ type: 'feedback', text: '  큐가\n\n\n\n짧아요\u0007 ', touch: true });
+    expect(guest.last('thanks')).toBeTruthy();
+    owner.send({ type: 'register', nick: 'Admin', v: VERSION });
+    expect(owner.last('denied').message).toBe('쓸 수 없는 닉네임입니다.');
+    owner.send({ type: 'hello', code, v: VERSION });
+    expect(owner.last('welcome').nick).toBe('Admin');
+    owner.send({ type: 'reissue' }); owner.send({ type: 'rename', nick: '아무개' });
+    expect(owner.last('welcome')).toMatchObject({ nick: 'Admin', code: null });
+    other.send({ type: 'register', nick: '민수', v: VERSION });
+    expect([owner.last('welcome').owner, other.last('welcome').owner]).toEqual([true, false]);
+    other.send({ type: 'feedback', text: '재미있어요', touch: false });
+    for (const c of [guest, other]) { c.send({ type: 'inbox' }); c.send({ type: 'discard', id: 1 }); expect(c.last('inbox')).toBeUndefined(); }
+    owner.send({ type: 'inbox' });
+    expect(owner.last('inbox').notes).toMatchObject([{ text: '재미있어요', nick: '민수', touch: false }, { text: '큐가\n\n짧아요', nick: null, touch: true }]);
+    owner.send({ type: 'discard', id: 1 });
+    expect(owner.last('inbox').notes).toHaveLength(1);
+    for (let i = 0; i < 6; i++) guest.send({ type: 'feedback', text: `${i}`, touch: true });
+    expect(guest.last('denied').reason).toBe('feedback');
+    owner.send({ type: 'inbox' });
+    expect(owner.last('inbox').notes).toHaveLength(5);
+  });
+
+  it('점검을 알리면 하던 경기는 이어 가고 새 경기는 막으며, 서버가 바뀌지 않으면 다시 연다', () => {
+    const [a, b, c] = ['민수', '영희', '철수'].map((nick, i) => { const p = client(hub, String(i)); p.send({ type: 'register', nick, v: VERSION }); return p; });
+    a.send({ type: 'create', options: OPTIONS, target: 10, height: 170 });
+    expect(hub.prepare()).toBe(0);
+    b.send({ type: 'join', room: a.state().room, target: 10, height: 170 });
+    expect(b.last('denied').reason).toBe('maintenance');
+    vi.advanceTimersByTime(DRAIN_LIMIT);
+    expect(b.last('maintenance').on).toBe(false);
+    b.send({ type: 'join', room: a.state().room, target: 10, height: 170 });
+    expect([hub.prepare(), hub.prepare()]).toEqual([1, 1]);
+    expect(a.got.filter(m => m.type === 'maintenance').map(m => m.on)).toEqual([true, false, true]);
+    a.send({ type: 'shot', shot: aim(a.state(), 0, 1) });
+    expect(b.result()).toBeTruthy();
+    c.send({ type: 'create', options: OPTIONS, target: 10, height: 170 });
+    expect(c.last('denied').reason).toBe('maintenance');
+    a.send({ type: 'resign' });
+    expect(hub.prepare()).toBe(0);
+    expect(client(hub, '9').last('maintenance').on).toBe(true);
+  });
+
   describe('셋 이상', () => {
     type Client = ReturnType<typeof client>;
     const NICKS = ['민수', '영희', '철수', '지우'];
