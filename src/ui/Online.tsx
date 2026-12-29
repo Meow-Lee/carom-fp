@@ -9,6 +9,7 @@ import type { Game, View } from '../game/game.ts';
 import type { Invite, Net, NetView } from '../game/net.ts';
 import { HEIGHT } from '../game/player.ts';
 import { Book, signed } from './Book.tsx';
+import { Talk } from './Chat.tsx';
 import { Choice, NumberField } from './fields.tsx';
 import { FourRules, ModeChoice } from './Menu.tsx';
 import { Result, Scoreboard } from './Scoreboard.tsx';
@@ -26,7 +27,7 @@ export function Online({ game, net, view, enter }: Props) {
   );
   const mode = <ModeChoice value="online" change={p => game.change(p)} />;
   if (n.status === 'replaced') return <>{mode}<p className="plain">다른 창에서 접속해 여기서는 멈췄습니다.</p><button type="button" onClick={() => net.takeBack()}>이 창에서 계속하기</button></>;
-  if (n.room) return <><Lost n={n} /><InRoom net={net} n={n} view={view} enter={enter} />{(!view.match || view.match.winner !== null) && records}{n.error && <p role="alert">{n.error}</p>}</>;
+  if (n.room) return <><Lost n={n} /><InRoom net={net} n={n} view={view} enter={enter} />{!n.closed && <Talk net={net} n={n} />}{(!view.match || view.match.winner !== null) && records}{n.error && <p role="alert">{n.error}</p>}</>;
   if (n.status !== 'open') return <>{mode}<p className="plain">{n.status === 'retry' ? '서버에 연결하지 못했습니다. 다시 시도하는 중입니다.' : '서버에 연결하는 중입니다.'}</p></>;
   return (
     <>

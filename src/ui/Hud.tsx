@@ -1,8 +1,9 @@
 import { CHALK } from '../../shared/chalk.ts';
 import { CUE } from '../../shared/physics/constants.ts';
 import { useSyncExternalStore } from 'react';
-import type { View } from '../game/game.ts';
+import type { Game, View } from '../game/game.ts';
 import type { Net, NetView } from '../game/net.ts';
+import { Feed } from './Chat.tsx';
 import { Standing } from './Online.tsx';
 import { Result, Scoreboard } from './Scoreboard.tsx';
 import { SpinPad } from './SpinPad.tsx';
@@ -21,12 +22,12 @@ function hintFor(v: View, n: NetView): string {
     if (v.match.winner !== null) {
       if (n.closed) return `${rival} 님이 나갔습니다  ·  Esc 메뉴`;
       if (n.room.rematch[v.you]) return `${rival} 님의 답을 기다리는 중  ·  Esc 메뉴`;
-      return `${n.room.rematch[1 - v.you] ? `${rival} 님이 다시 하자고 합니다  ·  ` : ''}Enter 다시 대결  ·  Esc 메뉴`;
+      return `${n.room.rematch[1 - v.you] ? `${rival} 님이 다시 하자고 합니다  ·  ` : ''}R 다시 대결  ·  Esc 메뉴`;
     }
     if (v.waiting) return '서버의 판정을 기다리는 중';
     if (!v.moving && v.match.turn !== v.you) return `${rival} 님이 칠 차례입니다  ·  Q 초크칠`;
   }
-  if (v.match && v.match.winner !== null) return 'Enter 다시 대결  ·  Esc 메뉴';
+  if (v.match && v.match.winner !== null) return 'R 다시 대결  ·  Esc 메뉴';
   if (v.miscue && v.moving) return '삑사리!  ·  Q 초크칠';
   if (v.moving) return '공이 멈추면 다음 샷을 칠 수 있습니다  ·  Q 초크칠';
   if (v.mode === 'walk') {
@@ -38,7 +39,7 @@ function hintFor(v: View, n: NetView): string {
   return '왼쪽 버튼을 누른 채 당겼다 밀기  ·  WASD 당점  ·  E 일어나기';
 }
 
-export function Hud({ view, net }: { view: View; net: Net }) {
+export function Hud({ view, net, game }: { view: View; net: Net; game: Game }) {
   const n = useSyncExternalStore(net.subscribe, net.getView);
   const rival = view.you !== null ? n.room?.seats[1 - view.you] : null;
   const { match, call } = view, over = match !== null && match.winner !== null;
@@ -60,6 +61,7 @@ export function Hud({ view, net }: { view: View; net: Net }) {
         </div>
       )}
       <p className="hint">{hint(view, n)}</p>
+      {view.you !== null && <Feed net={net} n={n} typing={view.typing} done={() => game.setTyping(false)} />}
       {view.stats && <p className="stats">{view.stats}</p>}
       <div className="corner">
         {speed !== null && (

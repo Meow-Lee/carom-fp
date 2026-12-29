@@ -51,11 +51,13 @@ export function Menu({ game, net, view }: { game: Game; net: Net; view: View }) 
         <dt>Q</dt><dd>초크칠. 거르면 삑사리가 납니다</dd>
         <dt>1</dt><dd>냉장고 앞에서 맥주 마시기</dd>
         <dt>T</dt><dd>상대가 실수한 직후 하카 세러머니</dd>
+        <dt>Enter</dt><dd>온라인에서 채팅</dd>
         <dt>왼쪽 버튼</dt><dd>누른 채 마우스를 당겼다 밀어 치기</dd>
         <dt>오른쪽 버튼</dt><dd>공을 치지 않는 연습 스트로크</dd>
         <dt>Shift · 휠</dt><dd>세밀하게 겨냥 · 상체 높이</dd>
         <dt>C · F</dt><dd>당점 가운데로 · 성능 표시</dd>
         <dt>G · Z · R</dt><dd>연습: 조준선 · 되돌리기 · 처음 배치</dd>
+        <dt>R</dt><dd>경기가 끝난 뒤 다시 대결</dd>
         <dt>Esc</dt><dd>메뉴</dd>
       </dl>
     </div>

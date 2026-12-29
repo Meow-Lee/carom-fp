@@ -12,6 +12,7 @@ import { BridgeView } from './hand.ts';
 import { ChalkView } from './chalk.ts';
 import { Crowd, GHOST } from './crowd.ts';
 import { toThree } from './coords.ts';
+import { Label } from './label.ts';
 import { loadPeople } from './people.ts';
 import type { Look, People } from './people.ts';
 import { buildBeer, DrinkView } from './drink.ts';
@@ -39,6 +40,7 @@ export class Scene {
   private readonly bridge = new BridgeView();
   private readonly rival = new Avatar();
   private readonly rivalCue = buildCue();
+  private readonly rivalLabel = new Label();
   /** 세러머니를 할 때만 보이는 내 모습 */
   private readonly self = new Avatar();
   readonly crowd = new Crowd();
@@ -72,7 +74,7 @@ export class Scene {
     env.dispose();
     this.scene.background = new THREE.Color('#0d0f11');
     this.ghost.rotation.x = -Math.PI / 2;
-    this.scene.add(buildRoom(), buildFridge(), this.tableGroup, this.cue, this.bridge.group, this.guide, this.ghost, this.camera, this.rival.group, this.rivalCue, this.self.group, this.crowd.group);
+    this.scene.add(buildRoom(), buildFridge(), this.tableGroup, this.cue, this.bridge.group, this.guide, this.ghost, this.camera, this.rival.group, this.rivalCue, this.rivalLabel.sprite, this.self.group, this.crowd.group);
     this.rivalCue.visible = false;
     this.camera.add(this.chalk.group, this.drink.group);
     this.setGuide(null);
@@ -142,6 +144,7 @@ export class Scene {
   setCamera(p: Pose): void {
     toThree(p.x, p.y, p.z, this.camera.position);
     this.camera.rotation.set(p.pitch, p.yaw - Math.PI / 2, 0);
+    this.camera.updateMatrixWorld();
     if (this.camera.fov !== p.fov) { this.camera.fov = p.fov; this.camera.updateProjectionMatrix(); }
   }
 
@@ -189,6 +192,7 @@ export class Scene {
   /** 상대의 새 자세를 받는다. null이면 숨긴다. */
   setRival(pose: AvatarPose | null, height?: number): void {
     this.rival.set(pose, height);
+    if (!pose) this.rivalLabel.sprite.visible = false;
     if (!pose && this.rivalCue.visible) { this.rivalCue.visible = false; this.renderer.shadowMap.needsUpdate = true; }
   }
 
@@ -207,8 +211,13 @@ export class Scene {
     this.rivalCue.position.copy(tip);
     this.rivalCue.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), toButt);
     this.rival.fit(tip, toButt);
+    this.rivalLabel.update(this.rival.crown, this.camera, alpha, dt);
     this.renderer.shadowMap.needsUpdate = true;
   }
+
+  nameRival(name: string): void { this.rivalLabel.setName(name); }
+  /** 상대가 한 말을 머리 위에 띄운다. */
+  rivalSays(text: string): void { this.rivalLabel.say(text); }
 
   /** 상대가 방금 쳤다. */
   rivalStrikes(): void { this.rival.strike(); }
@@ -277,7 +286,7 @@ export class Scene {
     return { canvas, w: Math.max(1, Math.round(canvas.clientWidth * ratio)), h: Math.max(1, Math.round(canvas.clientHeight * ratio)) };
   }
 
-  dispose(): void { this.renderer.dispose(); }
+  dispose(): void { this.rivalLabel.dispose(); this.renderer.dispose(); }
 }
 
 /** 게임 화면을 만들기 전에 어떤 장치로 그리게 될지 알아본다. */

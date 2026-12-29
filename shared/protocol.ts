@@ -1,4 +1,6 @@
 // 서버와 브라우저가 주고받는 메시지. 서버는 parseClient를 통과한 것만 믿는다.
+import { CHAT } from './chat.ts';
+import type { ChatLine } from './chat.ts';
 import type { Condition } from './condition.ts';
 import type { Point } from './physics/ball.ts';
 import { CUE } from './physics/constants.ts';
@@ -52,6 +54,7 @@ export type ClientMsg =
   | { type: 'drink' }
   | { type: 'chalk' }
   | { type: 'taunt' }
+  | { type: 'chat'; text: string }
   /** 서버가 보낸 beat의 답 */
   | { type: 'beat' }
   | { type: 'profile'; kind: GameKind }
@@ -116,6 +119,9 @@ export type ServerMsg =
   /** 받는 사람이 다음에 칠 샷의 난수. 삑사리가 날지 브라우저도 바로 알게 한다 */
   | { type: 'luck'; luck: number }
   | { type: 'taunt'; by: 0 | 1 }
+  | { type: 'chat'; line: ChatLine }
+  /** 들어오거나 다시 접속한 사람에게 보내는 그동안의 채팅 */
+  | { type: 'chats'; lines: ChatLine[] }
   | { type: 'profile'; profile: Profile }
   | { type: 'versus'; versus: Versus }
   | { type: 'ranking'; ranking: Ranking }
@@ -171,6 +177,8 @@ export function parseClient(raw: string): ClientMsg | null {
     case 'register': return text(m.nick, 40) ? { type: 'register', nick: m.nick } : null;
     case 'hello': return text(m.code, 60) ? { type: 'hello', code: m.code } : null;
     case 'reissue': case 'leave': case 'resign': case 'rematch': case 'taunt': case 'drink': case 'chalk': case 'beat': return { type: m.type };
+    // 이모지 하나가 여러 글자로 세어질 수 있어 넉넉히 받고, 방에서 줄인다
+    case 'chat': return text(m.text, CHAT.length * 4) ? { type: 'chat', text: m.text } : null;
     case 'peek': return text(m.room, 12) ? { type: 'peek', room: m.room } : null;
     case 'create': {
       const options = readOptions(m.options);

@@ -99,6 +99,8 @@ export interface View {
   notice: string | null;
   /** 세러머니를 할 수 있음 */
   canTaunt: boolean;
+  /** 채팅을 쓰는 중 */
+  typing: boolean;
   /** 그래픽 카드를 쓰지 못하고 CPU로 그리는 중 */
   software: boolean;
   /** 켰을 때만 보이는 성능 정보 */
@@ -196,6 +198,7 @@ export class Game {
 
   private keys = new Set<string>();
   private playing = false;
+  private typing = false;
   private scene: Scene;
   private sound = new Sound();
   private canvas: HTMLCanvasElement;
@@ -345,6 +348,11 @@ export class Game {
       condition: c => { this.bodies = c; },
       luck: luck => { this.luck = luck; },
       presence: (_, clock, paused) => { if (this.online && !this.online.outcome) this.setClock(clock, paused); },
+      chat: line => {
+        if (line.nick === net.getView().nick) return;
+        this.scene.rivalSays(line.text);
+        this.sound.pop();
+      },
       pose: p => { if (this.online) this.scene.setRival(p); },
     };
   }
@@ -368,6 +376,7 @@ export class Game {
       if (s.you === 1) { this.at = { x: 2.1, y: 1.5 }; this.yaw = 0.62 + Math.PI; }
       this.online = { net: this.net, you: s.you, clockEnd: null, paused: false, left: 0, outcome: null, waiting: false, sent: 0, lastPose: '' };
       this.scene.setRival(null, rival.height);
+      this.scene.nameRival(rival.nick);
       const looks = playerLooks([s.seats[0].nick, s.seats[1]!.nick]);
       this.scene.setLooks(looks[s.you], looks[1 - s.you]);
     }
@@ -426,6 +435,15 @@ export class Game {
 
   private lockChanged(): void {
     this.playing = document.pointerLockElement === this.canvas;
+    this.typing = false;
+    this.keys.clear();
+    this.stroke.end();
+    this.publish();
+  }
+
+  /** 채팅을 쓰는 동안에는 걷기와 단축키, 큐를 멈춘다. 둘러보기만 할 수 있다. */
+  setTyping(on: boolean): void {
+    this.typing = on;
     this.keys.clear();
     this.stroke.end();
     this.publish();
@@ -440,7 +458,7 @@ export class Game {
       this.pitch = Math.max(-1.45, Math.min(1.45, this.pitch - e.movementY * speed));
       return;
     }
-    if (this.playback || this.follow > 0) return;
+    if (this.playback || this.follow > 0 || this.typing) return;
     if (this.stroke.kind) {
       const hit = this.stroke.move(e.movementY, e.timeStamp, this.settings.stroke);
       if (hit !== null) this.shoot(hit);
@@ -453,6 +471,7 @@ export class Game {
   }
 
   private mouseDown(e: MouseEvent): void {
+    if (this.typing) return e.preventDefault(); // 누르면 쓰던 칸에서 빠져나온다
     if (!this.playing || this.mode !== 'stance' || this.crouch < 1 || this.playback || this.follow > 0) return;
     if (e.button === 0) this.stroke.begin('shoot', e.timeStamp);
     if (e.button === 2) this.stroke.begin('practice', e.timeStamp);
@@ -463,7 +482,12 @@ export class Game {
   }
 
   private keyDown(e: KeyboardEvent): void {
-    if (!this.playing) return;
+    if (!this.playing || this.typing) return;
+    if (this.online && (e.code === 'Enter' || e.code === 'NumpadEnter')) {
+      e.preventDefault(); // 이 Enter가 새로 생긴 칸에 들어가지 않게 한다
+      if (!e.repeat) this.setTyping(true);
+      return;
+    }
     if (['Space', 'Tab', 'ArrowUp', 'ArrowDown'].includes(e.code)) e.preventDefault();
     this.keys.add(e.code);
     if (e.repeat) return;
@@ -474,7 +498,7 @@ export class Game {
     if (e.code === 'Digit1' || e.code === 'Numpad1') this.takeBeer();
     if (e.code === 'KeyF') { this.statsOn = !this.statsOn; this.stats = null; this.counted = { frames: 0, since: performance.now() }; }
     if (this.match) {
-      if (e.code === 'Enter' && this.match.winner !== null) { if (this.online) this.online.net.send({ type: 'rematch' }); else this.newMatch(); }
+      if (e.code === 'KeyR' && this.match.winner !== null) { if (this.online) this.online.net.send({ type: 'rematch' }); else this.newMatch(); }
       return;
     }
     if (e.code === 'KeyG') this.change({ guide: !this.settings.guide });
@@ -802,6 +826,7 @@ export class Game {
       fridge: this.mode === 'walk' && atFridge(this.at),
       match: this.match, finishing: this.match !== null && this.match.winner === null && needsFinish(this.match), call: this.call,
       notice: this.notice(), canTaunt: this.mockable,
+      typing: this.typing,
       software: this.scene.software, stats: this.stats, settings: this.settings,
     };
   }

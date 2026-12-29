@@ -95,6 +95,11 @@ export class Avatar {
   }
 
   get where(): Point | null { return this.shown && this.root; }
+  /** 정수리 바로 위. 이름표를 다는 자리다 */
+  get crown(): V | null {
+    if (!this.shown) return null;
+    return (this.person?.at('Head') ?? toThree(this.shown.x, this.shown.y, this.shown.z - 0.06 * this.height)).add(new THREE.Vector3(0, 0.17 * this.height, 0));
+  }
   /** 화면을 가리는지 볼 몸의 자리들 */
   get spots(): V[] { return this.person ? ['Head', 'Chest', 'Body'].map(n => this.person!.at(n)) : this.shown ? [toThree(this.shown.x, this.shown.y, this.shown.z)] : []; }
   /** 몸의 진하기를 바꾸고 지금 값을 돌려준다. */

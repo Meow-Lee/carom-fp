@@ -32,7 +32,7 @@ const codes: string[] = [];
 const app = await startApp({ port: 0, host: '127.0.0.1', dev: true, db: path });
 await withBrowser('chrome', '1400,900', host => withBrowser('edge', '1000,800', async guest => {
   const a = user(host, shots), b = user(guest, shots);
-  await a.open(app.url, { mode: 'online', seconds: 0, fatigue: true });
+  await a.open(app.url, { mode: 'online', seconds: 0 });
   await a.fill('code', codes[0]);
   await a.press('이어하기');
   await a.sees('방 만들기');
@@ -55,7 +55,7 @@ await withBrowser('chrome', '1400,900', host => withBrowser('edge', '1000,800', 
   await host.run(`document.querySelector('input[value=ranked]').click()`);
   await a.sees('순위에 반영됩니다');
   await a.capture('create-ranked');
-  expect(!(await a.text()).includes('피로도와 음료') && !(await host.run(`!!document.querySelector('input[name="샷 제한 시간"][value="0"]')`)), '공식 경기에서는 재미 요소와 시간 제한 없음을 고를 수 없다');
+  expect(!(await host.run(`!!document.querySelector('input[name="샷 제한 시간"][value="0"]')`)), '공식 경기에서는 시간 제한 없음을 고를 수 없다');
   await a.press('방 만들기');
   await a.sees('이 링크를 보내세요');
   await guest.send('Page.navigate', { url: await host.run(`document.querySelector('input[readonly]').value`) });

@@ -7,6 +7,7 @@ import { BEAT, Hub, MAX_MISSED } from '../server/hub.ts';
 import { cleanNick, Players } from '../server/players.ts';
 import { Records } from '../server/records.ts';
 import { AWAY_LIMIT } from '../server/room.ts';
+import { CHAT, cleanChat } from '../shared/chat.ts';
 import { minCueLift } from '../shared/cue-lift.ts';
 import type { Shot } from '../shared/physics/cue.ts';
 import { simulate } from '../shared/physics/simulate.ts';
@@ -74,6 +75,16 @@ describe('메시지 검사', () => {
     }
   });
   it('깨진 메시지를 버린다', () => { for (const bad of ['', '{', 'null', '[]', '{"type":"x"}', '{"type":"create"}']) expect(parseClient(bad)).toBeNull(); });
+});
+
+describe('채팅 다듬기', () => {
+  it('줄바꿈과 보이지 않는 글자를 빼고 100자까지만 남긴다', () => {
+    expect(cleanChat('  안녕\n\n하세요\u0000\u202e ')).toBe('안녕 하세요');
+    for (const empty of ['', '   ', '\u200b\u200d', '\ud800']) expect(cleanChat(empty)).toBeNull();
+    expect(cleanChat('👨‍👩‍👧 ㅋㅋ <b>')).toBe('👨‍👩‍👧 ㅋㅋ <b>');
+    expect([...cleanChat('🎱'.repeat(150))!]).toHaveLength(CHAT.length);
+    expect(parseClient(JSON.stringify({ type: 'chat', text: 'ㅋ'.repeat(401) }))).toBeNull();
+  });
 });
 
 describe('온라인 경기', () => {
@@ -318,6 +329,33 @@ describe('온라인 경기', () => {
     expect(a.last('pose')).toBeUndefined();
     for (let i = 0; i < 100; i++) a.send({ type: 'pose', pose: POSE });
     expect(a.closed[0]).toBe(1008);
+  });
+  it('채팅은 같은 방에만 전하고, 5초에 다섯 번까지 받고, 최근 30개를 다시 들어온 사람에게 보여 준다', () => {
+    const c = client(hub);
+    c.send({ type: 'register', nick: '철수' });
+    c.send({ type: 'chat', text: '방 밖' }); // 방에 없으면 버린다
+    const { a, b } = game();
+    a.send({ type: 'chat', text: ' 잘 부탁해요 ' });
+    for (const p of [a, b]) expect(p.last('chat').line).toEqual({ nick: '민수', text: '잘 부탁해요' });
+    expect(c.last('chat')).toBeUndefined();
+    for (let i = 0; i < 9; i++) a.send({ type: 'chat', text: `${i}` });
+    expect(b.got.filter(m => m.type === 'chat')).toHaveLength(CHAT.burst);
+    b.send({ type: 'chat', text: '네' }); // 횟수는 사람마다 센다
+    expect(a.last('chat').line.nick).toBe('영희');
+    for (let i = 0; i < 40; i++) { vi.advanceTimersByTime(1001); b.send({ type: 'chat', text: `말 ${i}` }); }
+    a.drop();
+    const { lines } = back(a).last('chats');
+    expect(lines).toHaveLength(CHAT.keep);
+    expect(lines.at(-1)).toEqual({ nick: '영희', text: '말 39' });
+  });
+  it('기다리면서 한 말을 나중에 들어온 사람도 본다', () => {
+    const a = client(hub), b = client(hub);
+    a.send({ type: 'register', nick: '민수' }); b.send({ type: 'register', nick: '영희' });
+    a.send({ type: 'create', options: OPTIONS, target: 5, height: 170 });
+    expect(a.last('chats')).toBeUndefined();
+    a.send({ type: 'chat', text: '기다리는 중' });
+    b.send({ type: 'join', room: a.state().room, target: 5, height: 170 });
+    expect(b.last('chats').lines).toEqual([{ nick: '민수', text: '기다리는 중' }]);
   });
   it('시간 제한이 없으면 저절로 넘어가지 않는다', () => {
     const { a } = game({ ...OPTIONS, seconds: 0 });

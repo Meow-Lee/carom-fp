@@ -1,5 +1,7 @@
 import { minCueLift } from '../shared/cue-lift.ts';
 import { slips } from '../shared/chalk.ts';
+import { CHAT, cleanChat, maySpeak } from '../shared/chat.ts';
+import type { ChatLine } from '../shared/chat.ts';
 import { afterBeer, afterChalk, afterShot, canDrink, rested, sober } from '../shared/condition.ts';
 import type { Condition } from '../shared/condition.ts';
 import { planGust } from '../shared/intruder.ts';
@@ -26,7 +28,7 @@ export const AWAY_LIMIT = 90_000;
 /** 상대를 기다리는 방과 끝난 방을, 아무도 없을 때 남겨 두는 시간 */
 const IDLE_LIMIT = 10 * 60_000;
 
-interface Slot { player: Player; height: number; target: number; connected: boolean; away: number; since: number; timer?: ReturnType<typeof setTimeout>; rematch: boolean; body: Condition; bodyAt: number; /** 다음에 칠 샷의 난수 */ luck: number }
+interface Slot { player: Player; height: number; target: number; connected: boolean; away: number; since: number; timer?: ReturnType<typeof setTimeout>; rematch: boolean; body: Condition; bodyAt: number; /** 다음에 칠 샷의 난수 */ luck: number; /** 최근에 말한 때 */ spoken: number[] }
 
 /** 두 사람의 경기 하나. 점수와 공 위치는 모두 여기서 정한다. */
 export class Room {
@@ -44,6 +46,8 @@ export class Room {
   private stopped = 0;
   /** 세러머니를 할 수 있는 사람과 때. 한 번 하면 없어진다. */
   private mock: { by: number; from: number; until: number } | null = null;
+  /** 최근 채팅. DB에는 저장하지 않고 방과 함께 사라진다 */
+  private chats: ChatLine[] = [];
   private ending: Ending | null = null;
   private key = '';
   private startedAt = 0;
@@ -75,8 +79,9 @@ export class Room {
 
   add(player: Player, target: number, height: number): void {
     if (this.options.ranked && this.slots.length) target = this.slots[0].target; // 공식 경기는 목표가 같다
-    this.slots.push({ player, target, height, connected: true, away: 0, since: 0, rematch: false, body: rested(), bodyAt: 0, luck: Math.random() });
+    this.slots.push({ player, target, height, connected: true, away: 0, since: 0, rematch: false, body: rested(), bodyAt: 0, luck: Math.random(), spoken: [] });
     if (this.slots.length === 2) this.begin(); else this.sync();
+    this.sendChats(player.id);
   }
 
   private begin(): void {
@@ -112,6 +117,7 @@ export class Room {
     }
     clearTimeout(this.idle);
     this.send(id, { type: 'state', state: this.state(this.slots.indexOf(s)) });
+    this.sendChats(id);
     this.presence();
   }
 
@@ -239,6 +245,16 @@ export class Room {
     // 다음 판은 선공을 바꾼다
     if (this.slots.every(s => s.rematch && s.connected)) { this.slots.reverse(); this.begin(); } else this.sync();
   }
+
+  chat(id: number, raw: string): void {
+    const s = this.slot(id), text = cleanChat(raw);
+    if (!text || !maySpeak(s.spoken, Date.now())) return;
+    const line = { nick: s.player.nick, text };
+    this.chats = [...this.chats, line].slice(-CHAT.keep);
+    this.all({ type: 'chat', line });
+  }
+
+  private sendChats(id: number): void { if (this.chats.length) this.send(id, { type: 'chats', lines: this.chats }); }
 
   pose(id: number, pose: AvatarPose): void {
     for (const s of this.slots) if (s.player.id !== id && s.connected) this.send(s.player.id, { type: 'pose', pose });

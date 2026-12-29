@@ -37,6 +37,15 @@ export function user({ send, run }: Page, shots?: string) {
       await wait(ms);
       await send('Input.dispatchKeyEvent', { type: 'keyUp', code, key: code });
     },
+    /** 글자를 넣고 Enter를 누른다 */
+    say: async (value: string) => {
+      const enter = { code: 'Enter', key: 'Enter', windowsVirtualKeyCode: 13 };
+      const press = async () => { await send('Input.dispatchKeyEvent', { type: 'keyDown', text: '\r', ...enter }); await send('Input.dispatchKeyEvent', { type: 'keyUp', ...enter }); };
+      if (await run(`!!document.querySelector('.hud')`)) { await press(); await until(() => run(`document.activeElement?.ariaLabel === '채팅'`)); }
+      else await run(`document.querySelector('.talk input').focus()`);
+      await send('Input.insertText', { text: value });
+      await press();
+    },
     turn: async (dx: number, dy = 0) => { await mouse('mouseMoved', 800, 500); await mouse('mouseMoved', 800 + dx, 500 + dy); },
     /** 당겼다가 step만큼씩 밀어 친다. step이 클수록 세다 */
     stroke: async (step: number, drawn?: () => Promise<void>) => {
