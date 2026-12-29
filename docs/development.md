@@ -20,7 +20,7 @@ npm run check:live     # 배포한 서버에서 샷의 결과, 응답 시간, �
 npm run dev:cloud      # Cloudflare 실행 환경으로 켜기
 npm run share          # 이 PC의 게임을 임시 인터넷 주소로 열기(cloudflared 필요)
 npm run check:party    # 채팅, 맥주, 세러머니, 삑사리, 난입이 온라인 두 화면에서 같은지 봄
-npm run check:four     # 네 브라우저로 4인 개인전, 도중에 빠지기, 2:2 팀전을 조작해 봄
+npm run check:four     # 네 브라우저로 4인 개인전, 도중에 빠지기, 2:2 팀전을 조작해 봄(-- --cloud면 Cloudflare 실행 환경)
 ```
 
 ## 알아 둘 것

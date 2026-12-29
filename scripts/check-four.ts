@@ -1,13 +1,19 @@
 // 네 브라우저로 4인 개인전과 2:2 팀전을 조작해 본다. DB는 임시다.
-// 사용: node scripts/check-four.ts [스크린샷 폴더]
+// 사용: node scripts/check-four.ts [--cloud] [스크린샷 폴더]
+// --cloud: 먼저 빌드한 배포용 화면을 Cloudflare 실행 환경에서 연다.
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { startApp } from '../server/app.ts';
 import { until, withBrowser } from './browser.ts';
 import type { Page } from './browser.ts';
+import { remove, startCloud } from './cloud.ts';
 import { checklist, user, wait } from './user.ts';
 
-const shots = process.argv[2], NICKS = ['민수', '영희', '철수', '지우'];
+const args = process.argv.slice(2), cloud = args.includes('--cloud'), shots = args.find(a => !a.startsWith('--')), NICKS = ['민수', '영희', '철수', '지우'];
 const { expect, finish } = checklist(110);
-const app = await startApp({ port: 0, host: '127.0.0.1', dev: true, db: ':memory:' });
+const data = mkdtempSync(join(tmpdir(), 'carom-four-'));
+const app = cloud ? await startCloud(data) : await startApp({ port: 0, host: '127.0.0.1', dev: true, db: ':memory:' });
 /** 네 브라우저를 차례로 띄워 모두 열린 채로 work를 한다. */
 const open = (pages: Page[], work: (pages: Page[]) => Promise<void>): Promise<void> => pages.length === 4 ? work(pages) : withBrowser(pages.length % 2 ? 'edge' : 'chrome', pages.length ? '1000,700' : '1600,1000', p => open([...pages, p], work));
 
@@ -120,4 +126,5 @@ await open([], async pages => {
   for (const [i, p] of pages.entries()) { expect(p.errors.length === 0, `${NICKS[i]} 화면 오류 없음`); for (const e of p.errors) console.error(e); }
 });
 await app.close();
+remove(data);
 finish();
