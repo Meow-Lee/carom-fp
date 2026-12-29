@@ -6,6 +6,8 @@
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,
   "preview_urls": false,
+  // 이 주소에서 연 화면의 접속도 받는다
+  "vars": { "PAGE_ORIGIN": "https://meow-lee.github.io" },
   "assets": { "directory": "./dist" },
   "durable_objects": { "bindings": [{ "name": "CLUB", "class_name": "Club" }] },
   // 무료 플랜은 SQLite를 쓰는 객체만 만들 수 있다

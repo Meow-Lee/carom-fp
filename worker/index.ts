@@ -5,7 +5,11 @@ import { Players } from '../server/players.ts';
 import { Records } from '../server/records.ts';
 import { CloudDb } from './db.ts';
 
-interface Env { CLUB: DurableObjectNamespace<Club> }
+interface Env {
+  CLUB: DurableObjectNamespace<Club>;
+  /** 화면을 올려 둔 다른 주소(GitHub Pages) */
+  PAGE_ORIGIN: string;
+}
 
 /** 모든 방과 전적을 맡는 하나뿐인 객체. 방은 메모리에만 있어서 새로 배포하면 사라진다. */
 export class Club extends DurableObject<Env> {
@@ -37,7 +41,7 @@ export default {
     if (url.pathname !== '/ws') return new Response('없는 파일입니다', { status: 404 });
     if (req.headers.get('upgrade')?.toLowerCase() !== 'websocket') return new Response(null, { status: 426 });
     const origin = req.headers.get('origin');
-    if (origin && URL.parse(origin)?.host !== url.host) return new Response(null, { status: 403 }); // 다른 사이트에서 연 연결
+    if (origin && origin !== env.PAGE_ORIGIN && URL.parse(origin)?.host !== url.host) return new Response(null, { status: 403 }); // 다른 사이트에서 연 연결
     return env.CLUB.get(env.CLUB.idFromName('main'), { locationHint: 'apac-ne' }).fetch(req);
   },
 } satisfies ExportedHandler<Env>;

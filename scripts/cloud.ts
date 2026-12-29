@@ -12,12 +12,12 @@ export function remove(dir: string): void {
 
 const freePort = () => new Promise<number>(ok => { const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address() as AddressInfo; s.close(() => ok(port)); }); });
 
-/** data는 DB를 둘 폴더. 같은 폴더로 다시 켜면 이어진다. port를 주면 같은 주소로 켠다. */
-export async function startCloud(data: string, port?: number): Promise<{ url: string; close(): Promise<void> }> {
+/** data는 DB를 둘 폴더. 같은 폴더로 다시 켜면 이어진다. port를 주면 같은 주소로 켠다. extra는 wrangler에 더 넘길 값. */
+export async function startCloud(data: string, port?: number, extra: string[] = []): Promise<{ url: string; close(): Promise<void> }> {
   port ??= await freePort();
   const url = `http://localhost:${port}/`;
   // 기본값이면 Cloudflare 계정에 접속해 볼 수 있으므로 모두 이 PC에서만 돌린다
-  const child = spawn(process.execPath, ['node_modules/wrangler/bin/wrangler.js', 'dev', '--local', '--ip', '127.0.0.1', '--port', String(port), '--inspector-port', '0', '--persist-to', data, '--show-interactive-dev-session=false'],
+  const child = spawn(process.execPath, ['node_modules/wrangler/bin/wrangler.js', 'dev', '--local', '--ip', '127.0.0.1', '--port', String(port), '--inspector-port', '0', '--persist-to', data, '--show-interactive-dev-session=false', ...extra],
     { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1' } });
   let log = '';
   for (const s of [child.stdout, child.stderr]) s.on('data', d => { log = (log + d).slice(-5000); });

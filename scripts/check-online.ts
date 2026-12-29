@@ -16,7 +16,7 @@ const [A, B] = live ? BOTS : ['민수', '영희'], codes: string[] = live ? JSON
 const { expect, finish } = checklist(cloud ? 110 : 50);
 const data = mkdtempSync(join(tmpdir(), 'carom-online-'));
 
-let app = live ? { url: new URL('/', live).href, close: async () => {} } : cloud ? await startCloud(data) : await startApp({ port: 0, host: '127.0.0.1', dev: true, db: ':memory:' });
+let app = live ? { url: live, close: async () => {} } : cloud ? await startCloud(data) : await startApp({ port: 0, host: '127.0.0.1', dev: true, db: ':memory:' });
 await withBrowser('chrome', '1280,900', host => withBrowser('edge', '1280,900', async guest => {
   const a = user(host, shots), b = user(guest, shots);
   await host.send('Page.navigate', { url: app.url });

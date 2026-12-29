@@ -142,7 +142,7 @@ function InRoom({ net, n, view, enter }: { net: Net; n: NetView; view: View; ent
   const room = n.room!, rival = room.seats[1 - room.you];
   const [quitting, setQuitting] = useState(false);
   if (!rival || !view.match) {
-    const link = `${n.origin ?? location.origin}/?room=${room.room}`;
+    const link = `${n.origin ? `${n.origin}/` : location.origin + location.pathname}?room=${room.room}`;
     const local = !n.origin && ['localhost', '127.0.0.1'].includes(location.hostname);
     return (
       <>

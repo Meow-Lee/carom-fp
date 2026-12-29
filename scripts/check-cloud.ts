@@ -40,8 +40,12 @@ try {
   expect(page.headers.get('content-security-policy')?.includes("frame-ancestors 'none'"), '화면 파일과 보안 헤더');
   expect((await fetch(`${page.url}models/suit.glb`)).headers.get('content-type')?.includes('gltf'), '사람 모델 파일');
   expect((await fetch(`${page.url}data/carom.db`)).status === 404, '없는 파일은 404');
-  const evil = new WebSocket(page.url.replace('http', 'ws') + 'ws', { origin: 'https://evil.example' });
-  expect(await new Promise(ok => { evil.once('open', () => ok(false)); evil.once('error', () => ok(true)); }), '다른 사이트의 접속은 막는다');
+  const from = (origin: string) => new Promise<boolean>(ok => {
+    const ws = new WebSocket(page.url.replace('http', 'ws') + 'ws', { origin });
+    ws.once('open', () => { ws.close(); ok(true); }); ws.once('error', () => ok(false));
+  });
+  expect(!await from('https://evil.example') && !await from('https://meow-lee.github.io.evil.example'), '다른 사이트의 접속은 막는다');
+  expect(await from('https://meow-lee.github.io'), 'GitHub Pages에서 연 화면의 접속은 받는다');
 
   // 주소 하나에서 한 시간에 만들 수 있는 닉네임이 20개라 방은 10개까지다.
   // 방 여러 개에서 나란히 쳐서 결과를 Node의 계산과 비교한다

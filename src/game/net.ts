@@ -4,6 +4,8 @@ import type { Profile, Ranking, Versus } from '../../shared/records.ts';
 import type { AvatarPose, ClientMsg, RoomOptions, RoomState, ServerMsg, ShotResult } from '../../shared/protocol.ts';
 
 const CODE_KEY = 'carom.code';
+/** 화면과 서버를 다른 곳에 올릴 때만 빌드하면서 정한다. 예: https://carom-fp.이름.workers.dev */
+const SERVER = new URL('/ws', import.meta.env.VITE_SERVER || location.origin).href.replace(/^http/, 'ws');
 
 export interface Invite { room: string; host: string; options: RoomOptions; target: number }
 
@@ -62,7 +64,7 @@ export class Net {
     if (this.ws || this.view.status === 'replaced') return;
     clearTimeout(this.timer);
     this.set({ status: this.tries ? 'retry' : 'connecting' });
-    const ws = this.ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+    const ws = this.ws = new WebSocket(SERVER);
     ws.onopen = () => {
       this.tries = 0;
       const code = this.savedCode();
