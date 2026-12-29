@@ -54,7 +54,7 @@ npm run check:four     # 네 브라우저로 4인 개인전, 도중에 빠지기
 `main`에 푸시하면 GitHub Actions가 검사하고, 모두 통과했을 때만 서버(Cloudflare Workers), 화면(GitHub Pages) 순서로 올린다(`.github/workflows/deploy.yml`). **무료 플랜만 쓴다.** 한도를 넘으면 청구되지 않고 오류가 나며, 매일 오전 9시(한국 시각)에 풀린다.
 
 - 플레이어가 여는 화면은 GitHub Pages에 있고 `VITE_SERVER`로 받은 서버 주소의 `/ws`에 접속한다. 서버는 `wrangler.jsonc`의 `PAGE_ORIGIN`과 자기 주소에서 연 화면만 받는다. Cloudflare 주소에도 같은 화면이 있어 예비로 쓸 수 있다. 방과 전적은 Durable Object 하나가 맡는다. 게임 규칙과 방은 Node 서버와 같은 `server/` 코드를 쓰고, 접속부와 DB 연결만 다르다(`server/app.ts`와 `worker/index.ts`, `server/db-node.ts`와 `worker/db.ts`).
-- 서버를 바꾸면 진행 중인 경기가 끊긴다. 그래서 배포 작업이 먼저 `scripts/prepare-update.ts`로 점검을 알린다. 서버는 새 경기를 막고, 하던 경기가 끝나면(최대 5분) 바뀐다. 배포가 실패하면 10분 뒤 저절로 풀린다. 알릴 때 쓰는 열쇠(`UPDATE_KEY`)는 `CLOUDFLARE_API_TOKEN`에서 계산해 배포할 때마다 올리므로 따로 정하지 않는다. 토큰을 바꾼 직후의 배포는 열쇠가 달라 알리지 못하고 바로 바꾼다.
+- 서버를 바꾸면 진행 중인 경기가 끊긴다. 그래서 배포 작업이 먼저 `scripts/prepare-update.ts`로 점검을 알린다. 서버는 새 경기를 막고, 하던 경기가 끝나면(최대 5분) 바뀐다. 배포가 실패하면 10분 뒤 저절로 풀린다. 알릴 때 쓰는 열쇠(`UPDATE_KEY`)는 `CLOUDFLARE_API_TOKEN`에서 계산해 배포할 때마다 올리므로 따로 정하지 않는다. 토큰을 바꾼 직후의 배포는 열쇠가 달라 알리지 못하고 바로 바꾼다. Durable Object는 기본으로 접속이 있는 동안 최대 5분까지 옛 코드로 돌기 때문에 `wrangler.jsonc`의 `code_update_strategy`를 `immediate`로 둔다.
 - 배포한 뒤에는 `npm run check:live -- https://서버주소`로 샷의 결과, 응답 시간, 전적을 확인하고, `npm run check:online -- https://meow-lee.github.io/carom-fp/`로 두 브라우저의 대결을 확인한다. 실제 DB에 `점검봇1`, `점검봇2`를 만들어 두고 다시 쓴다(복구 코드는 `data/live-check.json`).
 - GitHub Pages는 보안 헤더를 붙일 수 없어, 빌드할 때 `public/_headers`의 정책을 `index.html`에도 적는다(`vite.config.ts`).
 - 처음 한 번 저장소에 값 세 개를 넣고, Settings → Pages에서 배포 방식을 GitHub Actions로 고른다. 비밀 값은 명령을 실행하면 물어본다.
