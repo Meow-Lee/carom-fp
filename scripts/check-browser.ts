@@ -39,20 +39,20 @@ async function play(send: Send, run: (js: string) => Promise<any>): Promise<void
   const expect = (ok: unknown, what: string) => { console.log(`  ${ok ? '통과' : '실패'}: ${what}`); if (!ok) process.exitCode = 1; };
 
   await send('Page.navigate', { url });
-  await until(() => run(`document.querySelector('#height-0')?.value`));
+  await until(() => run(`document.querySelector('#height')?.value`));
   for (const cm of [140, 170, 200]) {
-    await run(`{ const i = document.querySelector('#height-0'); i.focus(); i.select(); }`);
+    await run(`{ const i = document.querySelector('#height'); i.focus(); i.select(); }`);
     await send('Input.insertText', { text: String(cm) });
     await wait(700);
     await shot(`stand-${cm}`);
   }
-  expect(await run(`JSON.parse(localStorage['carom.settings']).players[0].height`) === 200, '입력한 키가 저장된다');
+  expect(await run(`JSON.parse(localStorage['carom.settings']).height`) === 200, '입력한 키가 저장된다');
   const fps = await run(`new Promise(ok => { let n = 0; const t = performance.now(); const f = () => { n++; performance.now() - t < 1500 ? requestAnimationFrame(f) : ok(n / 1.5); }; requestAnimationFrame(f); })`);
   console.log(`  초당 화면 수: ${fps.toFixed(0)}, 그래픽: ${await run(`{ const g = document.createElement('canvas').getContext('webgl2'); g.getParameter(g.getExtension('WEBGL_debug_renderer_info').UNMASKED_RENDERER_WEBGL) }`)}`);
 
   for (const cm of [140, 200]) {
     if (await run(`!document.querySelector('.menu')`)) { await run('document.exitPointerLock()'); await wait(1600); }
-    await run(`{ const i = document.querySelector('#height-0'); i.focus(); i.select(); }`);
+    await run(`{ const i = document.querySelector('#height'); i.focus(); i.select(); }`);
     await send('Input.insertText', { text: String(cm) });
     const at = await run(`{ const b = document.querySelector('.menu button[type=submit]').getBoundingClientRect(); [b.x + 50, b.y + 10] }`);
     await mouse('mousePressed', at[0], at[1], 'left');
@@ -100,11 +100,11 @@ async function play(send: Send, run: (js: string) => Promise<any>): Promise<void
   await run('document.exitPointerLock()');
   await until(() => run(`!!document.querySelector('.menu')`));
   await click(`document.querySelector('input[value=four]')`);
-  await click(`document.querySelector('input[value=match]')`);
+  await click(`document.querySelector('input[value=ai]')`);
   await wait(1600);
-  await shot('match-menu');
+  await shot('ai-menu');
   await start();
-  expect((await text()).includes('플레이어 2'), '2인 대결 시작');
+  expect(/나 0 .*AI 0 /.test(await text()), 'AI와 대결 시작');
   await hold('KeyW', 900);
   await hold('KeyE', 30);
   await wait(600);

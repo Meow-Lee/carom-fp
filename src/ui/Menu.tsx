@@ -7,7 +7,8 @@ import { HEIGHT } from '../game/player.ts';
 import { TARGET_RANGE as TARGET } from '../../shared/protocol.ts';
 import type { Net } from '../game/net.ts';
 import { MAX_PLAYERS } from '../../shared/rules/match.ts';
-import type { PlayerSettings, Settings } from '../game/settings.ts';
+import type { Level } from '../game/brain.ts';
+import type { Settings } from '../game/settings.ts';
 import { Choice, NumberField, Slider } from './fields.tsx';
 import { Online } from './Online.tsx';
 import { Result, Scoreboard } from './Scoreboard.tsx';
@@ -20,7 +21,7 @@ export function Menu({ game, net, view }: { game: Game; net: Net; view: View }) 
     setMessage('브라우저가 아직 마우스를 넘겨주지 않았습니다. 1~2초 뒤 다시 눌러 주세요.');
   });
   const submit = () => {
-    if (settings.mode === 'match' && (!match || match.winner !== null)) game.newMatch();
+    if (settings.mode === 'ai' && (!match || match.winner !== null)) game.newMatch();
     void start();
   };
   const label = settings.mode === 'practice' ? '연습 시작' : !match ? '대결 시작' : match.winner === null ? '이어서 하기' : '다시 대결';
@@ -43,8 +44,6 @@ export function Menu({ game, net, view }: { game: Game; net: Net; view: View }) 
       )}
       {message && <p role="alert">{message}</p>}
       <Choice label="화질" value={settings.quality} options={{ auto: '자동', high: '높음', low: '낮음' }} onChange={quality => game.change({ quality })} />
-      <Slider label="시선 감도" min={0.2} max={3} value={settings.look} onChange={look => game.change({ look })} />
-      <Slider label="스트로크 감도" min={0.2} max={3} value={settings.stroke} onChange={stroke => game.change({ stroke })} />
       <Slider label="소리" min={0} max={1} value={settings.volume} onChange={volume => game.change({ volume })} />
       <dl>
         <dt>WASD</dt><dd>걷기 / 엎드리면 당점 이동</dd>
@@ -87,22 +86,21 @@ function SlowNotice() {
 }
 
 export function ModeChoice({ value, change }: { value: Settings['mode']; change: (p: Partial<Settings>) => void }) {
-  return <Choice label="방식" value={value} options={{ practice: '혼자 연습', match: '번갈아 치기', online: '온라인' }} onChange={mode => change({ mode })} />;
+  return <Choice label="방식" value={value} options={{ practice: '혼자 연습', ai: 'AI 상대', online: '온라인' }} onChange={mode => change({ mode })} />;
 }
 
+const LEVEL_NAMES: Record<Level, string> = { easy: '쉬움', normal: '보통', hard: '어려움' };
+
 function Setup({ settings, change }: { settings: Settings; change: (p: Partial<Settings>) => void }) {
-  const { mode, kind, players, rules, size, team } = settings;
-  const setPlayer = (i: number, p: Partial<PlayerSettings>) => change({ players: players.with(i, { ...players[i], ...p }) });
+  const { mode, kind, rules, level } = settings;
   return (
     <>
       <ModeChoice value={mode} change={change} />
       <Choice label="종목" value={kind} options={{ three: SETUPS.three.name, four: SETUPS.four.name }} onChange={kind => change({ kind })} />
-      {mode === 'match' && <SizeChoice settings={settings} change={change} />}
-      {Array.from({ length: mode === 'match' ? size : 1 }, (_, i) => (
-        <Player key={`${i}-${kind}`} index={i} size={size} team={team} kind={kind} match={mode === 'match'} player={players[i]} onChange={p => setPlayer(i, p)} />
-      ))}
+      {mode === 'ai' && <Choice label="AI 실력" value={level} options={LEVEL_NAMES} onChange={level => change({ level })} />}
+      <BodyFields settings={settings} kind={kind} target={mode === 'ai'} change={change} />
       <small>키에 맞춰 눈높이가 바뀝니다. 공의 움직임은 같습니다.</small>
-      {mode === 'match' && kind === 'four' && <FourRules rules={rules} change={change} />}
+      {mode === 'ai' && kind === 'four' && <FourRules rules={rules} change={change} />}
     </>
   );
 }
@@ -128,21 +126,14 @@ export function SizeChoice({ settings: { size, team }, change }: { settings: Set
   );
 }
 
-function Player({ index, size, team, kind, match, player, onChange }: { index: number; size: number; team: boolean; kind: GameKind; match: boolean; player: PlayerSettings; onChange: (p: Partial<PlayerSettings>) => void }) {
+/** 키와 목표 점수. target이 아니면 키만 묻는다 */
+export function BodyFields({ settings, kind, min = TARGET.min, target, change }: { settings: Settings; kind: GameKind; min?: number; target: boolean; change: (p: Partial<Settings>) => void }) {
   const unit = POINT_LABEL[kind];
   return (
     <div className="player">
-      {match && (
-        <>
-          <label htmlFor={`name-${index}`}>{size === 2 ? <><i className={index === 0 ? 'white' : 'yellow'} />{index === 0 ? '선공' : '후공'}</> : size === 4 && team ? <><i className={index % 2 ? 'yellow' : 'white'} />{index % 2 + 1}팀</> : `${index + 1}번`}</label>
-          <input id={`name-${index}`} type="text" maxLength={12} value={player.name} onChange={e => onChange({ name: e.target.value })} onBlur={() => { if (!player.name.trim()) onChange({ name: `플레이어 ${index + 1}` }); }} />
-        </>
-      )}
-      <NumberField id={`height-${index}`} label="키" unit="cm" min={HEIGHT.min} max={HEIGHT.max} step={1} value={player.height} onChange={height => onChange({ height })} />
-      {match && (
-        <NumberField id={`target-${index}`} label="목표" unit="점" min={TARGET.min * unit} max={TARGET.max * unit} step={unit} value={player.target[kind] * unit}
-          onChange={v => onChange({ target: { ...player.target, [kind]: v / unit } })} />
-      )}
+      <NumberField id="height" label="키" unit="cm" min={HEIGHT.min} max={HEIGHT.max} step={1} value={settings.height} onChange={height => change({ height })} />
+      {target && <NumberField key={`${kind}-${min}`} id="target" label="목표" unit="점" min={min * unit} max={TARGET.max * unit} step={unit} value={Math.max(min, settings.target[kind]) * unit}
+        onChange={v => change({ target: { ...settings.target, [kind]: v / unit } })} />}
     </div>
   );
 }

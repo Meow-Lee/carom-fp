@@ -63,7 +63,7 @@ await withBrowser('chrome', '1400,900', host => withBrowser('edge', '1000,800', 
   await b.press('이어하기');
   await b.sees('민수 님의 초대');
   await b.capture('join-ranked');
-  expect((await b.text()).includes('공식 경기') && !(await guest.run(`!!document.getElementById('target-0')`)), '손님은 같은 목표로 참가한다');
+  expect((await b.text()).includes('공식 경기') && !(await guest.run(`!!document.getElementById('target')`)), '손님은 같은 목표로 참가한다');
   await b.press('대결 참가');
   await a.sees('영희 님과의 전적');
   await a.press('경기장으로');

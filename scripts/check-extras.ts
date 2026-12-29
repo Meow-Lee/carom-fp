@@ -90,22 +90,19 @@ const party = withBrowser('edge', '1600,1000', async page => {
   await capture('raid-after');
   expect(true, '구경꾼이 난입해 분다');
 
-  // 세러머니: 공이 없는 쪽으로 약하게 쳐서 아무 공도 맞히지 않는다
-  await open(app.url, { mode: 'match', kind: 'three' });
+  // 세러머니: 공이 없는 쪽으로 약하게 쳐서 아무 공도 맞히지 않으면 AI가 춘다. 내가 추는 것은 check-party.ts가 본다
+  await open(app.url, { mode: 'ai', kind: 'three' });
+  await run('Math.random = () => 0.2');
   await enter();
   await hold('KeyW', 700);
   await hold('KeyE');
   await wait(550);
   await turn(1400);
   await stroke(5);
-  await sees('T 세러머니');
-  expect((await text()).includes('맞히지 못했습니다') || (await text()).includes('미스큐'), `실수: ${await text()}`);
-  await hold('KeyT');
-  await sees('세러머니 중');
+  await sees('AI가 도발합니다');
   for (const [name, ms] of [['haka-1', 900], ['haka-2', 1750], ['haka-3', 2200]] as const) { await wait(ms); await capture(name); }
-  await hold('KeyW', 60);
-  await until(async () => !(await text()).includes('세러머니'));
-  expect(true, '하카를 추고, 움직이면 그만둔다');
+  await until(async () => !(await text()).includes('도발'));
+  expect(true, '내가 실수하면 AI가 하카를 춘다');
   for (const e of errors) console.error(e);
   expect(errors.length === 0, '오류 없음');
 });

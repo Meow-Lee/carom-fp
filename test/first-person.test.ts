@@ -60,8 +60,8 @@ describe('스트로크', () => {
     const s = new Stroke();
     s.begin('shoot', 0);
     let t = 0;
-    for (let i = 0; i < 20; i++) s.move(15, t += every, 1);
-    for (let i = 0; i < 500; i++) { const v = s.move(-pxPerMs * every, t += every, 1); if (v !== null) return v; }
+    for (let i = 0; i < 20; i++) s.move(15, t += every);
+    for (let i = 0; i < 500; i++) { const v = s.move(-pxPerMs * every, t += every); if (v !== null) return v; }
     return null;
   }
   it('세기는 미는 속도로 정해지고 마우스 보고율에 거의 좌우되지 않는다', () => {
@@ -73,14 +73,14 @@ describe('스트로크', () => {
   it('당기지 않으면 치지 않는다', () => {
     const s = new Stroke();
     s.begin('shoot', 0);
-    expect(s.move(-500, 10, 1)).toBeNull();
+    expect(s.move(-500, 10)).toBeNull();
     expect(s.gap).toBeGreaterThan(0);
   });
   it('연습 스트로크는 공에 닿지 않는다', () => {
     const s = new Stroke();
     s.begin('practice', 0);
-    s.move(300, 10, 1);
-    expect(s.move(-900, 30, 1)).toBeNull();
+    s.move(300, 10);
+    expect(s.move(-900, 30)).toBeNull();
     expect(s.gap).toBeGreaterThan(0);
   });
 });

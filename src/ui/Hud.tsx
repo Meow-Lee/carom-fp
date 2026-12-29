@@ -17,7 +17,7 @@ function hint(v: View, n: NetView): string {
 function hintFor(v: View, n: NetView): string {
   if (v.act === 'beer') return '마시는 중';
   if (v.fridge && v.match?.winner == null) return v.thirst ? `${v.thirst}번 더 친 뒤에 다시 마실 수 있습니다` : '1 맥주 마시기 (눈앞이 흐려지지만 삑사리가 줄어듭니다)';
-  if (v.you !== null && v.match && n.room) {
+  if (v.online && v.match && n.room) {
     if (v.match.winner !== null) {
       if (n.closed) return `${gone(n.room)}  ·  Esc 메뉴`;
       const { asked, silent } = answers(n.room);
@@ -30,6 +30,7 @@ function hintFor(v: View, n: NetView): string {
   }
   if (v.match && v.match.winner !== null) return 'R 다시 대결  ·  Esc 메뉴';
   if (v.miscue && v.moving) return '삑사리!  ·  Q 초크칠';
+  if (v.match && !v.moving && v.match.turn !== v.you) return 'AI가 칠 차례입니다  ·  Q 초크칠';
   if (v.moving) return '공이 멈추면 다음 샷을 칠 수 있습니다  ·  Q 초크칠';
   if (v.mode === 'walk') {
     const ball = v.match?.ball === 1 ? '노란 공' : '흰 공';
@@ -42,15 +43,15 @@ function hintFor(v: View, n: NetView): string {
 
 export function Hud({ view, net, game }: { view: View; net: Net; game: Game }) {
   const n = useSyncExternalStore(net.subscribe, net.getView);
-  const missing = view.you !== null && n.room ? away(n.room) : '';
+  const missing = view.online && n.room ? away(n.room) : '';
   const { match, call } = view, over = match !== null && match.winner !== null;
   const speed = view.stroke ? view.strokeSpeed : view.lastSpeed;
   return (
     <div className="hud">
       {view.mode === 'walk' && !over && <i className="dot" />}
       {match && !over && <Scoreboard match={match} />}
-      {over && view.act !== 'haka' && <Result match={match} ending={view.you !== null ? n.room?.ending : null}>{view.you !== null && n.room && <Standing room={n.room} />}</Result>}
-      {!over && view.you !== null && (n.status !== 'open' || missing) && (
+      {over && view.act !== 'haka' && <Result match={match} ending={view.online ? n.room?.ending : null}>{view.online && n.room && <Standing room={n.room} />}</Result>}
+      {!over && view.online && (n.status !== 'open' || missing) && (
         <p className="alert" role="alert">{n.status !== 'open' ? '서버와 연결이 끊겼습니다. 다시 연결하는 중입니다.' : `${missing} 님의 연결이 끊겨 기다리는 중입니다.`}</p>
       )}
       {view.clock !== null && <p className={`clock ${view.clock <= 10 ? 'hurry' : ''}`}>{view.clock}{view.paused && <small>멈춤</small>}</p>}
@@ -58,11 +59,11 @@ export function Hud({ view, net, game }: { view: View; net: Net; game: Game }) {
       {call && !over && !view.moving && !view.notice && view.act !== 'haka' && (
         <div className={`call ${call.tone}`} role="status">
           {call.text}
-          {match && <small>{view.finishing ? `${match.players[match.turn].name}: 3쿠션으로 마무리하세요` : `${match.players[match.turn].name} 차례`}</small>}
+          {match && <small>{view.finishing ? `${match.players[match.turn].name}: 3쿠션으로 마무리하세요` : `${!view.online && match.turn === view.you ? '내' : match.players[match.turn].name} 차례`}</small>}
         </div>
       )}
       <p className="hint">{hint(view, n)}</p>
-      {view.you !== null && <Feed net={net} n={n} typing={view.typing} done={() => game.setTyping(false)} />}
+      {view.online && <Feed net={net} n={n} typing={view.typing} done={() => game.setTyping(false)} />}
       {view.stats && <p className="stats">{view.stats}</p>}
       <div className="corner">
         {speed !== null && (

@@ -32,9 +32,9 @@ export class Stroke {
   }
 
   /** dy는 마우스 세로 이동(당기면 +). 공에 닿으면 큐 속도를 돌려준다. */
-  move(dy: number, t: number, sensitivity: number): number | null {
+  move(dy: number, t: number): number | null {
     if (!this.kind) return null;
-    const next = this.gap + dy * METERS_PER_PIXEL * sensitivity;
+    const next = this.gap + dy * METERS_PER_PIXEL;
     this.speed = this.measure(next, t);
     if (next <= 0 && this.kind === 'shoot' && this.armed) {
       const speed = Math.min(CUE.maxSpeed, Math.max(0.1, this.speed));

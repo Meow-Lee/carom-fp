@@ -12,6 +12,8 @@ npm test
 npm run typecheck
 npm run calibrate      # 쿠션 반사를 파이브 앤 하프 시스템과 비교
 npm run check:online   # Chrome과 Edge를 두 사람으로 접속시켜 온라인 대결을 조작해 봄
+npm run check:ai       # 빌드한 화면에서 AI와 대결해 봄
+npm run measure:ai -- three hard 55   # AI끼리 치게 해 에버리지를 잼(종목, 실력, 초)
 npm run check:browser  # Chrome, Edge의 계산 결과를 Node와 비교하고 게임을 조작해 봄
 npm run check:extras   # 맥주와 흐림, 초크와 삑사리, 구경꾼 난입, 세러머니를 조작해 봄
 npm run check:records  # 공식 경기, 전적, 순위표를 조작해 봄
@@ -33,6 +35,7 @@ npm run check:four     # 네 브라우저로 4인 개인전, 도중에 빠지기
 - 맥주와 취기는 `shared/condition.ts`, 초크와 삑사리 확률은 `shared/chalk.ts`에서 조정한다. 삑사리는 서버가 정한다. 내 화면에서 샷이 늦게 출발하지 않게 서버가 다음 샷의 난수(`luck`)를 미리 보내고 양쪽이 같은 계산을 한다. 화면에는 보이지 않지만 통신 내용을 뜯어보는 사람은 미리 알 수 있다.
 - 엎드릴 때 설 자리와 큐를 받치는 방법은 `src/game/bridge.ts`가 고른다. 물리엔진 없이 공, 쿠션, 테이블과 겹치는지만 확인한다. 모습일 뿐이라 샷에는 영향이 없다. 고친 뒤에는 `node scripts/check-pose.ts <폴더>`로 여러 자세를 한 장에 찍어 눈으로 본다.
 - 채팅은 `shared/chat.ts`의 길이와 횟수 한도를 서버가 지키게 한다. DB에 저장하지 않고 방마다 최근 30개만 메모리에 둔다.
+- AI 상대는 샷을 고르는 머리(`src/game/brain.ts`)와 걷고 엎드리는 몸(`src/game/bot.ts`)으로 나뉜다. 머리는 1~3초를 쓰므로 Web Worker에서 돈다. 실력은 `brain.ts`의 `SKILL`에서 떠올리는 샷의 수와 손의 오차로 조정하고 `measure:ai`로 확인한다. 몸은 온라인 상대와 같은 자세 값을 만들어 같은 아바타로 보인다.
 - 구경꾼 난입의 확률은 `shared/intruder.ts`, 바람의 세기는 `shared/physics/gust.ts`에 있다. 바람으로 바뀐 결과를 그대로 판정하고, 온라인에서는 서버가 정한다. 순위를 매기는 경기에서는 난입하지 않는다.
 - 상대가 파울, 미스큐를 하거나 아무 공도 못 맞히면 5초 안에 `T`로 세러머니를 할 수 있다. 춤은 `src/game/haka.ts`에 있으며, 하카의 분위기만 빌려 새로 만든 동작이다.
 - 사람 모델은 Quaternius의 CC0 모델을 `scripts/build-people.ts`로 줄인 것이다. 출처는 `public/models/LICENSE.md`에 있다. 앉기, 엎드리기, 마시기, 춤은 코드로 관절을 움직인다(`people.ts`, `postures.ts`).

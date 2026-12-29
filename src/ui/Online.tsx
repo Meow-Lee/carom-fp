@@ -4,14 +4,12 @@ import type { RoomOptions, RoomState } from '../../shared/protocol.ts';
 import { RANKED } from '../../shared/records.ts';
 import { POINT_LABEL } from '../../shared/rules/match.ts';
 import { SETUPS } from '../../shared/setups.ts';
-import type { GameKind } from '../../shared/setups.ts';
 import type { Game, View } from '../game/game.ts';
 import type { Invite, Net, NetView } from '../game/net.ts';
-import { HEIGHT } from '../game/player.ts';
 import { Book, signed } from './Book.tsx';
 import { Talk } from './Chat.tsx';
-import { Choice, NumberField } from './fields.tsx';
-import { FourRules, ModeChoice, SizeChoice } from './Menu.tsx';
+import { Choice } from './fields.tsx';
+import { BodyFields, FourRules, ModeChoice, SizeChoice } from './Menu.tsx';
 import { Result, Scoreboard } from './Scoreboard.tsx';
 
 interface Props { game: Game; net: Net; view: View; enter: () => void }
@@ -84,30 +82,19 @@ function Copy({ text }: { text: string }) {
   return <button type="button" className="plain" onClick={() => void copy()}>{done || '복사'}</button>;
 }
 
-function Me({ game, view, kind, min = TARGET_RANGE.min, fixed }: { game: Game; view: View; kind: GameKind; min?: number; fixed?: boolean }) {
-  const { players } = view.settings, me = players[0], unit = POINT_LABEL[kind];
-  return (
-    <div className="player">
-      <NumberField id="height-0" label="키" unit="cm" min={HEIGHT.min} max={HEIGHT.max} step={1} value={me.height} onChange={height => game.change({ players: players.with(0, { ...me, height }) })} />
-      {!fixed && <NumberField key={`${kind}-${min}`} id="target-0" label="목표" unit="점" min={min * unit} max={TARGET_RANGE.max * unit} step={unit} value={Math.max(min, me.target[kind]) * unit}
-        onChange={v => game.change({ players: players.with(0, { ...me, target: { ...me.target, [kind]: v / unit } }) })} />}
-    </div>
-  );
-}
-
 function Create({ game, net, view, nick }: { game: Game; net: Net; view: View; nick: string }) {
-  const { settings } = view, { kind, seconds, ranked, players } = settings;
+  const { settings } = view, { kind, seconds, ranked } = settings;
   const options: RoomOptions = ranked ? { kind, seconds: seconds || 40, ...RANKED_OPTIONS } : { kind, rules: settings.rules, seconds, ranked: false, size: settings.size, team: settings.size === 4 && settings.team };
   const min = ranked ? RANKED.minTarget : TARGET_RANGE.min;
   const [asking, setAsking] = useState(false);
   return (
-    <form onSubmit={e => { e.preventDefault(); net.send({ type: 'create', options, target: Math.max(min, players[0].target[kind]), height: players[0].height }); }}>
+    <form onSubmit={e => { e.preventDefault(); net.send({ type: 'create', options, target: Math.max(min, settings.target[kind]), height: settings.height }); }}>
       <p className="plain"><b>{nick}</b> 님으로 접속했습니다.</p>
       <Choice label="종목" value={kind} options={{ three: SETUPS.three.name, four: SETUPS.four.name }} onChange={k => game.change({ kind: k })} />
       <Choice label="경기 종류" value={ranked ? 'ranked' : 'free'} options={{ free: '자유 경기', ranked: '공식 경기' }} onChange={v => game.change({ ranked: v === 'ranked' })} />
       {ranked && <small>순위에 반영됩니다. 1:1로만 하고, 둘의 목표 점수가 같고, 구경꾼이 난입하지 않습니다.{kind === 'four' && ' 마지막은 3쿠션으로 끝냅니다.'}</small>}
       {!ranked && <SizeChoice settings={settings} change={p => game.change(p)} />}
-      <Me game={game} view={view} kind={kind} min={min} />
+      <BodyFields settings={settings} kind={kind} min={min} target change={p => game.change(p)} />
       <Choice label="샷 제한 시간" value={String(options.seconds)} options={Object.fromEntries(SHOT_SECONDS.filter(s => s || !ranked).map(s => [String(s), s ? `${s}초` : '없음']))} onChange={s => game.change({ seconds: Number(s) })} />
       {!ranked && kind === 'four' && <FourRules rules={settings.rules} change={p => game.change(p)} />}
       <button type="submit">방 만들기</button>
@@ -126,11 +113,11 @@ function describe(o: RoomOptions): string {
 }
 
 function Join({ game, net, view, invite }: { game: Game; net: Net; view: View; invite: Invite }) {
-  const { kind } = invite.options, me = view.settings.players[0];
+  const { kind } = invite.options, { settings } = view;
   return (
-    <form onSubmit={e => { e.preventDefault(); net.send({ type: 'join', room: invite.room, target: me.target[kind], height: me.height }); }}>
+    <form onSubmit={e => { e.preventDefault(); net.send({ type: 'join', room: invite.room, target: settings.target[kind], height: settings.height }); }}>
       <p className="plain"><b>{invite.host}</b> 님의 초대 ({invite.options.ranked ? '둘 다 ' : ''}목표 {invite.target * POINT_LABEL[kind]}점)<br />{describe(invite.options)}{invite.options.size > 2 && <><br />지금 {invite.count}명이 기다립니다.</>}</p>
-      <Me game={game} view={view} kind={kind} fixed={invite.options.ranked} />
+      <BodyFields settings={settings} kind={kind} target={!invite.options.ranked} change={p => game.change(p)} />
       <button type="submit">대결 참가</button>
       <button type="button" className="plain" onClick={() => net.forgetInvite()}>참가하지 않기</button>
     </form>
