@@ -13,13 +13,13 @@ npm run typecheck
 npm run calibrate      # 쿠션 반사를 파이브 앤 하프 시스템과 비교
 npm run check:online   # Chrome과 Edge를 두 사람으로 접속시켜 온라인 대결을 조작해 봄
 npm run check:browser  # Chrome, Edge의 계산 결과를 Node와 비교하고 게임을 조작해 봄
-npm run check:extras   # 음료와 흐림, 구경꾼 난입, 세러머니를 조작해 봄
+npm run check:extras   # 맥주와 흐림, 초크와 삑사리, 구경꾼 난입, 세러머니를 조작해 봄
 npm run check:records  # 공식 경기, 전적, 순위표를 조작해 봄
 npm run check:cloud    # 빌드한 뒤 Cloudflare 실행 환경에서 결과와 저장을 확인(CI에서도 돈다)
 npm run check:live     # 배포한 서버에서 샷의 결과, 응답 시간, 전적을 확인(뒤에 -- https://서버주소)
 npm run dev:cloud      # Cloudflare 실행 환경으로 켜기
 npm run share          # 이 PC의 게임을 임시 인터넷 주소로 열기(cloudflared 필요)
-npm run check:party    # 마시기, 세러머니, 난입이 온라인 상대 화면에도 같은지 봄
+npm run check:party    # 채팅, 맥주, 세러머니, 삑사리, 난입이 온라인 두 화면에서 같은지 봄
 ```
 
 ## 알아 둘 것
@@ -29,8 +29,10 @@ npm run check:party    # 마시기, 세러머니, 난입이 온라인 상대 화
 - 플레이어의 키(120~210cm)는 `src/game/player.ts`에서 눈높이로 바뀐다. 시점에만 쓰고 물리에는 넣지 않는다.
 - 규칙은 `shared/rules`에 있다. `judge.ts`가 샷 하나를 판정하고 `match.ts`가 점수, 이닝, 후구, 승패를 정한다.
 - **브라우저의 그래픽 가속을 켜고 쓰는 것을 전제로 한다.** Chrome과 Edge는 설정 → 시스템 → "가능한 경우 그래픽 가속 사용"을 켜고 브라우저를 다시 시작한다. 게임 중 `F`를 누르면 초당 화면 수와 그래픽 장치 이름이 보인다. `Basic Render Driver`나 `SwiftShader`가 보이면 가속이 꺼진 상태이고, 메뉴에도 안내가 뜬다.
-- 피로도와 음료의 세기는 `shared/fatigue.ts`에 모여 있다. 피로도는 서버가 세지만 손떨림과 흐림은 브라우저에서 일어나 조작을 막을 수 없으므로, 순위를 매기는 경기에서는 끈다.
-- 구경꾼 난입의 확률은 `shared/intruder.ts`, 바람의 세기는 `shared/physics/gust.ts`에 있다. 바람으로 바뀐 결과를 그대로 판정하고, 온라인에서는 서버가 정한다. 순위를 매기는 경기에서는 난입도 끈다.
+- 맥주와 취기는 `shared/condition.ts`, 초크와 삑사리 확률은 `shared/chalk.ts`에서 조정한다. 삑사리는 서버가 정한다. 내 화면에서 샷이 늦게 출발하지 않게 서버가 다음 샷의 난수(`luck`)를 미리 보내고 양쪽이 같은 계산을 한다. 화면에는 보이지 않지만 통신 내용을 뜯어보는 사람은 미리 알 수 있다.
+- 엎드릴 때 설 자리와 큐를 받치는 방법은 `src/game/bridge.ts`가 고른다. 물리엔진 없이 공, 쿠션, 테이블과 겹치는지만 확인한다. 모습일 뿐이라 샷에는 영향이 없다. 고친 뒤에는 `node scripts/check-pose.ts <폴더>`로 여러 자세를 한 장에 찍어 눈으로 본다.
+- 채팅은 `shared/chat.ts`의 길이와 횟수 한도를 서버가 지키게 한다. DB에 저장하지 않고 방마다 최근 30개만 메모리에 둔다.
+- 구경꾼 난입의 확률은 `shared/intruder.ts`, 바람의 세기는 `shared/physics/gust.ts`에 있다. 바람으로 바뀐 결과를 그대로 판정하고, 온라인에서는 서버가 정한다. 순위를 매기는 경기에서는 난입하지 않는다.
 - 상대가 파울, 미스큐를 하거나 아무 공도 못 맞히면 5초 안에 `T`로 세러머니를 할 수 있다. 춤은 `src/game/haka.ts`에 있으며, 하카의 분위기만 빌려 새로 만든 동작이다.
 - 사람 모델은 Quaternius의 CC0 모델을 `scripts/build-people.ts`로 줄인 것이다. 출처는 `public/models/LICENSE.md`에 있다. 앉기, 엎드리기, 마시기, 춤은 코드로 관절을 움직인다(`people.ts`, `postures.ts`).
 - 온라인은 `server/`가 맡는다. 서버가 샷을 같은 물리로 계산해 점수와 공 위치를 정하고, 브라우저는 결과만 따른다. 주고받는 메시지는 `shared/protocol.ts`에 있다.
