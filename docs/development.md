@@ -67,5 +67,5 @@ npm run check:four     # 네 브라우저로 4인 개인전, 도중에 빠지기
   gh variable set GAME_SERVER            # 서버 주소. 예: https://carom-fp.이름.workers.dev
   gh secret set FEEDBACK_TOKEN           # 의견을 이슈로 올릴 토큰. 없어도 배포는 된다
   ```
-- `FEEDBACK_TOKEN`은 GitHub의 Settings → Developer settings → Fine-grained tokens에서 만든다. 대상은 의견을 받을 저장소 하나, 권한은 Issues의 Read and write만 고른다. 만료되면 새로 만들어 넣고 다시 배포한다. 의견 저장소는 플레이어의 글이 보이지 않게 비공개로 둔다.
+- `FEEDBACK_TOKEN`은 GitHub의 Settings → Developer settings → Fine-grained tokens에서 만든다. 대상은 의견을 받을 저장소 하나, 권한은 Issues의 Read and write만 고른다. 만료되면 새로 만들어 넣고 다시 배포한다. 배포할 때 `scripts/check-feedback.ts`가 토큰이 듣는지 확인하고, 안 되면 까닭을 경고로 남긴다. 의견 저장소는 플레이어의 글이 보이지 않게 비공개로 둔다.
 - DB의 테이블을 바꿀 때는 이미 저장된 전적이 있다는 점에 주의한다. `server/db.ts`의 `SCHEMA`는 없는 테이블만 만든다. 이미 있는 테이블의 모양을 바꾸려면 `DB_VERSION`을 올리고 `prepareDb`에 옮기는 방법을 적는다.

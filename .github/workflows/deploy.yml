@@ -44,13 +44,15 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+      - run: node scripts/check-feedback.ts
+        env:
+          FEEDBACK_TOKEN: ${{ secrets.FEEDBACK_TOKEN }}
       # 하던 경기가 끝나기를 기다린 뒤 서버를 바꾼다. 열쇠는 이미 있는 토큰으로 만들어 새 서버에도 올린다
       - name: 점검을 알리고 경기가 끝나기를 기다린다
         run: |
           key=$(printf 'carom-update:%s' "$CLOUDFLARE_API_TOKEN" | sha256sum | cut -d ' ' -f 1)
           echo "::add-mask::$key"
           # 의견을 이슈로 올리는 토큰이 없어도 게임은 돌아간다. 그동안 의견은 서버의 DB에 쌓인다
-          test -n "$FEEDBACK_TOKEN" || echo "::warning::저장소 비밀 값 FEEDBACK_TOKEN이 없어 의견이 이슈로 올라가지 않습니다. docs/development.md의 배포 항목을 봐 주세요."
           jq -n --arg key "$key" '{UPDATE_KEY: $key} + (if $ENV.FEEDBACK_TOKEN == "" then {} else {FEEDBACK_TOKEN: $ENV.FEEDBACK_TOKEN} end)' > "$RUNNER_TEMP/secrets.json"
           UPDATE_KEY="$key" node scripts/prepare-update.ts "$GAME_SERVER"
         env:
