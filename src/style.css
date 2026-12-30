@@ -9,10 +9,11 @@ button, input { font: inherit; }
 
 .menu { position: fixed; inset: 0 auto 0 0; width: min(380px, 100%); padding: 28px; overflow-y: auto; background: #101316e6; display: flex; flex-direction: column; gap: 14px; }
 .menu form { display: contents; }
-.menu .row { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+.menu .row { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 8px; }
 .menu .row button { padding: 6px 14px; }
 .menu .row input { min-width: 0; }
-.menu .code { margin: 8px 0; font: 600 17px ui-monospace, Consolas, monospace; user-select: all; word-break: break-all; }
+.menu .buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.menu .buttons button { padding: 6px 12px; }
 .menu p.plain { color: inherit; }
 .menu h1 { margin: 0 0 4px; font-size: 26px; }
 .menu fieldset { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 4px 18px; }
@@ -25,16 +26,17 @@ button, input { font: inherit; }
 .menu :focus-visible { outline: 2px solid #8fd3b0; outline-offset: 2px; }
 .menu p { margin: 0; color: #ffc9a3; }
 .menu small { color: #a9b0b5; }
-.feedback, .inbox, .inbox article { display: flex; flex-direction: column; gap: 10px; }
+.feedback, .rooms { display: flex; flex-direction: column; gap: 10px; }
 .menu textarea { width: 100%; padding: 8px; resize: vertical; font: inherit; background: #1d2226; color: inherit; border: 1px solid #46505a; border-radius: 4px; }
 .menu .feedback .row button { padding: 12px 18px; }
-.inbox h2 { margin: 6px 0 0; font-size: 17px; }
-.inbox article { padding-top: 10px; border-top: 1px solid #2c3339; }
-.menu .inbox p { color: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
-.menu .inbox article button { align-self: start; padding: 6px 12px; }
+.rooms h2 { margin: 6px 0 0; font-size: 17px; }
+.rooms ul { margin: 0; padding: 0; list-style: none; }
+.rooms li { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid #2c3339; }
+.rooms li small { display: block; }
+.menu .rooms li button { padding: 8px 16px; }
 .menu button.plain { background: #2a3036; font-weight: 400; }
 .menu button.plain:hover { background: #363e46; }
-.menu input:is([type=number], [type=text]) { padding: 4px 8px; background: #1d2226; color: inherit; border: 1px solid #46505a; border-radius: 4px; }
+.menu input:is([type=number], [type=text], [type=password]) { padding: 4px 8px; background: #1d2226; color: inherit; border: 1px solid #46505a; border-radius: 4px; }
 .menu input[type=checkbox] { accent-color: #4a9a72; }
 .notice { padding: 12px; border-radius: 6px; background: #5a3512; font-size: 14px; }
 .notice b:first-child { display: block; }

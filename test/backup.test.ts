@@ -11,12 +11,12 @@ beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'carom-backup-')); });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 it('하루에 한 번 백업하고 그 파일만으로 되살릴 수 있다', () => {
-  const db = new NodeDb(join(dir, 'carom.db')), made = new Players(db).register('민수')!, to = join(dir, 'backups');
+  const db = new NodeDb(join(dir, 'carom.db')), made = new Players(db).register('민수', 'pass1234')!, to = join(dir, 'backups');
   expect(backup(db, to, new Date('2026-12-29T01:00:00Z'))).toBe('carom-2026-12-29.db');
   expect(backup(db, to, new Date('2026-12-29T23:00:00Z'))).toBeNull();
   db.close();
   const restored = new NodeDb(join(to, 'carom-2026-12-29.db'));
-  expect(new Players(restored).find(made.code)?.nick).toBe('민수');
+  expect(new Players(restored).check('민수', 'pass1234')).toEqual(made);
   restored.close();
 });
 

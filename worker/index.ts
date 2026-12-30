@@ -2,6 +2,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { Feedback } from '../server/feedback.ts';
 import { Hub } from '../server/hub.ts';
+import { toGitHub } from '../server/issues.ts';
 import { Players } from '../server/players.ts';
 import { Records } from '../server/records.ts';
 import { CloudDb } from './db.ts';
@@ -12,8 +13,9 @@ interface Env {
   PAGE_ORIGIN: string;
   /** 배포 작업만 아는 열쇠. 배포할 때 함께 올린다 */
   UPDATE_KEY?: string;
-  /** 주인 코드의 해시. scripts/owner-code.ts로 만든다 */
-  OWNER_HASH?: string;
+  /** 의견을 이슈로 올릴 GitHub 저장소와, 그 저장소의 이슈만 쓸 수 있는 토큰. 토큰은 배포할 때 함께 올린다 */
+  FEEDBACK_REPO?: string;
+  FEEDBACK_TOKEN?: string;
 }
 
 /** 모든 방과 전적을 맡는 하나뿐인 객체. 방은 메모리에만 있어서 새로 배포하면 사라진다. */
@@ -23,7 +25,7 @@ export class Club extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     const db = new CloudDb(ctx.storage);
-    this.hub = new Hub(new Players(db), new Records(db), new Feedback(db), env.OWNER_HASH);
+    this.hub = new Hub(new Players(db), new Records(db), new Feedback(db, toGitHub(env.FEEDBACK_TOKEN, env.FEEDBACK_REPO)));
   }
 
   prepare(): number { return this.hub.prepare(); }

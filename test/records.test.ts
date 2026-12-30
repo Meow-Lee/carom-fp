@@ -26,7 +26,7 @@ describe('전적', () => {
   beforeEach(() => {
     const db = new NodeDb(':memory:'), players = new Players(db);
     records = new Records(db);
-    ids = ['가가', '나나', '다다', '라라', '마마'].map(nick => players.register(nick)!.player.id);
+    ids = ['가가', '나나', '다다', '라라', '마마'].map(nick => players.register(nick, 'pass1234')!.id);
   });
   /** a(선공)와 b의 끝난 경기 */
   const game = (a: number, b: number, winner: 0 | 1 | 'draw', p: Partial<Finished> = {}, sides: object[] = [{}, {}]): Finished => {
@@ -113,8 +113,8 @@ describe('경기에서 전적까지', () => {
   }
   function start(options: object = OFFICIAL) {
     const a = client(), b = client();
-    a.send({ type: 'register', nick: '민수', v: VERSION });
-    b.send({ type: 'register', nick: '영희', v: VERSION });
+    a.send({ type: 'login', nick: '민수', password: 'pass1234', v: VERSION });
+    b.send({ type: 'login', nick: '영희', password: 'pass1234', v: VERSION });
     a.send({ type: 'create', options, target: 12, height: 170 });
     b.send({ type: 'join', room: a.last('state').state.room, target: 1, height: 170 });
     return { a, b };
@@ -126,7 +126,7 @@ describe('경기에서 전적까지', () => {
   };
 
   it('공식 경기는 목표를 방장과 같게 하고, 기권하면 점수가 바뀐다. 서버를 다시 켜도 남는다', () => {
-    const { a, b } = start(), code = (a.last('welcome') as { code: string }).code;
+    const { a, b } = start(), token = (a.last('welcome') as { token: string }).token;
     expect(b.last('state').state.match!.players.map(p => p.target)).toEqual([12, 12]);
     expect(b.last('state').state.tally).toEqual({ wins: 0, losses: 0, draws: 0 });
     shoot(a);
@@ -136,7 +136,7 @@ describe('경기에서 전적까지', () => {
     close();
     open();
     const again = client();
-    again.send({ type: 'hello', code, v: VERSION });
+    again.send({ type: 'hello', token, v: VERSION });
     again.send({ type: 'profile', kind: 'three' });
     expect(again.last('profile').profile).toMatchObject({ nick: '민수', totals: { wins: 1, losses: 0 }, standing: { rating: 1516, games: 1 }, recent: [{ rival: '영희', ending: 'resign' }] });
     again.send({ type: 'versus', kind: 'three', nick: '영희' });

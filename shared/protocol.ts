@@ -2,7 +2,6 @@
 import { CHAT } from './chat.ts';
 import type { ChatLine } from './chat.ts';
 import { FEEDBACK } from './feedback.ts';
-import type { Note } from './feedback.ts';
 import type { Condition } from './condition.ts';
 import type { Point } from './physics/ball.ts';
 import { CUE } from './physics/constants.ts';
@@ -16,7 +15,8 @@ import type { Judgement } from './rules/types.ts';
 import type { GameKind } from './setups.ts';
 
 /** 주고받는 형식이 바뀌면 올린다. 배포하기 전에 열어 둔 화면에는 새로고침하라고 알린다 */
-export const VERSION = 2;
+export const VERSION = 3;
+export const PASSWORD_LENGTH = { min: 4, max: 40 };
 export const HEIGHT_RANGE = { min: 120, max: 210 };
 export const TARGET_RANGE = { min: 1, max: 100 };
 /** 샷 제한 시간(초). 0은 제한 없음 */
@@ -60,13 +60,16 @@ export const ACTS = ['chalk', 'beer', 'haka'] as const;
 export type Act = typeof ACTS[number];
 
 export type ClientMsg =
-  | { type: 'register'; nick: string; v: number }
-  | { type: 'hello'; code: string; v: number }
-  | { type: 'reissue' }
+  /** 처음 쓰는 닉네임이면 새로 만들고, 있는 닉네임이면 비밀번호를 확인한다 */
+  | { type: 'login'; nick: string; password: string; v: number }
+  /** 전에 받은 토큰으로 비밀번호 없이 다시 들어온다 */
+  | { type: 'hello'; token: string; v: number }
+  | { type: 'logout' }
+  /** 비밀번호 바꾸기. 다른 기기의 접속은 끊긴다 */
+  | { type: 'password'; password: string }
   /** 닉네임 바꾸기. 성공하면 welcome이 다시 온다 */
   | { type: 'rename'; nick: string }
   | { type: 'create'; options: RoomOptions; target: number; height: number }
-  | { type: 'peek'; room: string }
   | { type: 'join'; room: string; target: number; height: number }
   /** 방장만: 다 모이지 않아도 시작하기, 팀 짝 바꾸기 */
   | { type: 'start' }
@@ -87,10 +90,10 @@ export type ClientMsg =
   | { type: 'ranking'; kind: GameKind }
   | { type: 'pose'; pose: AvatarPose }
   /** 의견 보내기. 접속하지 않아도 된다 */
-  | { type: 'feedback'; text: string; touch: boolean }
-  /** 주인만: 받은 의견 보기와 지우기 */
-  | { type: 'inbox' }
-  | { type: 'discard'; id: number };
+  | { type: 'feedback'; text: string; touch: boolean };
+
+/** 목록에 보이는, 사람을 기다리는 방. host는 방장의 닉네임, target은 방장의 목표, count는 모인 사람 수 */
+export interface RoomInfo { room: string; host: string; options: RoomOptions; target: number; count: number }
 
 export type Phase = 'waiting' | 'aim' | 'rolling' | 'over';
 /** complete: 끝까지 침. resign: 기권. left: 돌아오지 않음 */
@@ -142,11 +145,13 @@ export interface ShotResult {
 }
 
 export type ServerMsg =
-  /** origin: 초대 링크에 쓸 주소. null이면 지금 연 주소 */
-  | { type: 'welcome'; nick: string; code: string | null; origin: string | null; /** 의견을 볼 수 있는 주인 */ owner: boolean }
-  | { type: 'denied'; reason: 'code' | 'nick' | 'busy' | 'room' | 'version' | 'maintenance' | 'feedback'; message: string }
-  | { type: 'info'; room: string; host: string; options: RoomOptions; target: number; /** 이미 들어온 사람 수 */ count: number }
-  | { type: 'gone'; room: string }
+  /** token: 비밀번호로 들어왔을 때만 새로 준다. made: 닉네임을 방금 새로 만들었다 */
+  | { type: 'welcome'; nick: string; token: string | null; made: boolean }
+  /** 비밀번호를 바꿨다 */
+  | { type: 'password' }
+  | { type: 'denied'; reason: 'password' | 'token' | 'nick' | 'busy' | 'room' | 'version' | 'maintenance' | 'feedback'; message: string }
+  /** 방에 없는 사람에게, 접속했을 때와 목록이 바뀔 때마다 보낸다 */
+  | { type: 'rooms'; rooms: RoomInfo[] }
   | { type: 'state'; state: RoomState }
   | { type: 'shot'; result: ShotResult }
   | { type: 'presence'; connected: boolean[]; clock: number | null; paused: boolean }
@@ -166,7 +171,6 @@ export type ServerMsg =
   | { type: 'maintenance'; on: boolean }
   /** 의견을 저장했다 */
   | { type: 'thanks' }
-  | { type: 'inbox'; notes: Note[] }
   /** 연결이 살아 있는지 묻는다. 브라우저의 타이머는 숨은 탭에서 느려지므로 서버가 먼저 묻는다. */
   | { type: 'beat' };
 
@@ -175,6 +179,8 @@ const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !
 const within = (v: unknown, min: number, max: number): v is number => typeof v === 'number' && v >= min && v <= max;
 const whole = (v: unknown, r: { min: number; max: number }): v is number => within(v, r.min, r.max) && Number.isInteger(v);
 const text = (v: unknown, max: number): v is string => typeof v === 'string' && v.length > 0 && v.length <= max;
+
+const isPassword = (v: unknown): v is string => text(v, PASSWORD_LENGTH.max) && v.length >= PASSWORD_LENGTH.min;
 
 const isKind = (v: unknown): v is GameKind => v === 'three' || v === 'four';
 
@@ -215,15 +221,16 @@ export function parseClient(raw: string): ClientMsg | null {
   try { m = JSON.parse(raw); } catch { return null; }
   if (!isObj(m)) return null;
   switch (m.type) {
-    case 'register': return text(m.nick, 40) ? { type: 'register', nick: m.nick, v: Number(m.v) } : null;
+    case 'login': return text(m.nick, 40) && isPassword(m.password) ? { type: 'login', nick: m.nick, password: m.password, v: Number(m.v) } : null;
+    case 'password': return isPassword(m.password) ? { type: 'password', password: m.password } : null;
+    // 배포하기 전에 열어 둔 화면도 새로고침하라는 답을 받을 수 있게 버전은 읽는다
+    case 'register': return { type: 'hello', token: '', v: 0 };
     case 'rename': return text(m.nick, 40) ? { type: 'rename', nick: m.nick } : null;
-    case 'hello': return text(m.code, 60) ? { type: 'hello', code: m.code, v: Number(m.v) } : null;
-    case 'reissue': case 'start': case 'teams': case 'leave': case 'resign': case 'rematch': case 'taunt': case 'drink': case 'chalk': case 'beat': case 'inbox': return { type: m.type };
+    case 'hello': return m.v !== VERSION ? { type: 'hello', token: '', v: 0 } : text(m.token, 60) ? { type: 'hello', token: m.token, v: VERSION } : null;
+    case 'logout': case 'start': case 'teams': case 'leave': case 'resign': case 'rematch': case 'taunt': case 'drink': case 'chalk': case 'beat': return { type: m.type };
     // 이모지 하나가 여러 글자로 세어질 수 있어 넉넉히 받고, 방에서 줄인다
     case 'chat': return text(m.text, CHAT.length * 4) ? { type: 'chat', text: m.text } : null;
     case 'feedback': return text(m.text, FEEDBACK.length * 4) && typeof m.touch === 'boolean' ? { type: 'feedback', text: m.text, touch: m.touch } : null;
-    case 'discard': return typeof m.id === 'number' && Number.isSafeInteger(m.id) ? { type: 'discard', id: m.id } : null;
-    case 'peek': return text(m.room, 12) ? { type: 'peek', room: m.room } : null;
     case 'create': {
       const options = readOptions(m.options);
       return options && whole(m.target, { ...TARGET_RANGE, ...(options.ranked ? { min: RANKED.minTarget } : {}) }) && whole(m.height, HEIGHT_RANGE) ? { type: 'create', options, target: m.target, height: m.height } : null;

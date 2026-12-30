@@ -19,31 +19,23 @@ const open = (pages: Page[], work: (pages: Page[]) => Promise<void>): Promise<vo
 
 await open([], async pages => {
   const all = pages.map(p => user(p, shots)), [a, b, c, d] = all, [host] = pages;
-  const link = () => host.run(`document.querySelector('input[readonly]').value`) as Promise<string>;
   const pick = (value: string) => host.run(`document.querySelector('.menu input[value="${value}"]').click()`);
   const see = (what: string, seconds?: number, who = all) => Promise.all(who.map(p => p.sees(what, seconds)));
   const board = async (p: typeof a) => pages[all.indexOf(p)].run(`document.querySelector('.score')?.innerText.replace(/\\s+/g, ' ') ?? ''`) as Promise<string>;
 
   await a.open(app.url, {});
   await pick('online');
-  const join = async (p: typeof a, nick: string) => { await p.fill('nick', nick); await p.press('시작'); await p.press('적어 두었습니다'); };
-  await join(a, NICKS[0]);
-  await a.sees('인원');
-  await pick('4');
-  await a.capture('four-create');
-  await a.press('방 만들기');
-  await a.sees('이 링크를 보내세요');
-  const first = await link();
+  await a.login(NICKS[0]);
+  await a.host(async () => { await a.sees('인원'); await pick('4'); await a.capture('four-create'); });
   // 들어온 순서가 치는 순서다
   for (const [i, p] of all.entries()) if (i) {
-    await pages[i].send('Page.navigate', { url: first });
-    await join(p, NICKS[i]);
-    await p.sees('민수 님의 초대');
-    if (i === 3) { await a.capture('four-lobby'); expect((await a.text()).includes('3명으로 시작하기') && (await p.text()).includes('지금 3명이 기다립니다'), '모인 사람이 보이고 방장은 먼저 시작할 수 있다'); }
-    await p.press('대결 참가');
+    await p.open(app.url, { mode: 'online' });
+    await p.login(NICKS[i]);
+    await p.join(NICKS[0], async () => {
+      if (i === 3) { await a.capture('four-lobby'); expect((await a.text()).includes('3명으로 시작하기') && (await p.text()).includes('지금 3명이 기다립니다'), '모인 사람이 보이고 방장은 먼저 시작할 수 있다'); }
+    });
   }
   await see('경기장으로');
-  await Promise.all(all.slice(1).map(p => p.models()));
   for (const p of all) await p.press('경기장으로');
   const boards = await Promise.all(all.map(p => until(() => board(p))));
   expect(NICKS.every((n, i) => new RegExp(`${n} 0 / 10`).test(boards[i])), `네 명이 모이면 바로 시작한다: ${boards[0]}`);
@@ -101,17 +93,13 @@ await open([], async pages => {
   // 새 방에서 팀전
   await host.run('document.exitPointerLock()');
   for (const p of all) await p.press('방 나가기');
-  await a.sees('인원');
   await a.press('전적과 순위표');
   await a.sees('여럿이 한 경기');
   expect(/0승 0패.*여럿이 한 경기 1판, 1등 1번.*4명 개인전 1등/.test(await a.text()), '여럿이 한 경기는 1:1 전적과 따로 쌓인다');
   await a.capture('four-book');
   await a.press('닫기');
-  await pick('team');
-  await a.press('방 만들기');
-  await a.sees('이 링크를 보내세요');
-  const second = await link();
-  for (const i of [1, 2, 3]) { await pages[i].send('Page.navigate', { url: second }); await all[i].sees('민수 님의 초대'); await all[i].press('대결 참가'); await a.sees(NICKS[i]); }
+  await a.host(() => pick('team'));
+  for (const i of [1, 2, 3]) { await all[i].join(NICKS[0]); await a.sees(NICKS[i]); }
   await a.press('팀 바꾸기');
   await until(async () => /1팀 민수.*2팀 철수.*1팀 지우.*2팀 영희/.test(await a.text()));
   await a.capture('team-lobby');

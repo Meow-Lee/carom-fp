@@ -2,7 +2,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { SCHEMA } from './db.ts';
+import { prepareDb } from './db.ts';
 import type { Db, Value } from './db.ts';
 
 export class NodeDb implements Db {
@@ -12,12 +12,14 @@ export class NodeDb implements Db {
   constructor(path: string) {
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
     this.raw = new DatabaseSync(path);
-    this.raw.exec(`PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; ${SCHEMA}`);
+    this.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON');
+    prepareDb(this);
   }
 
   all<T>(sql: string, ...values: Value[]): T[] { return this.raw.prepare(sql).all(...values).map(r => ({ ...r })) as T[]; }
   get<T>(sql: string, ...values: Value[]): T | undefined { return this.all<T>(sql, ...values)[0]; }
   run(sql: string, ...values: Value[]): void { this.raw.prepare(sql).run(...values); }
+  exec(sql: string): void { this.raw.exec(sql); }
 
   transaction<T>(work: () => T): T {
     this.raw.exec('BEGIN IMMEDIATE');

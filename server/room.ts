@@ -9,7 +9,7 @@ import type { Point } from '../shared/physics/ball.ts';
 import type { Shot } from '../shared/physics/cue.ts';
 import { simulate } from '../shared/physics/simulate.ts';
 import { TAUNT } from '../shared/protocol.ts';
-import type { AvatarPose, Ending, Phase, RoomOptions, RoomState, ServerMsg } from '../shared/protocol.ts';
+import type { AvatarPose, Ending, Phase, RoomInfo, RoomOptions, RoomState, ServerMsg } from '../shared/protocol.ts';
 import type { RatingResult, Tally } from '../shared/records.ts';
 import { canTaunt, judge } from '../shared/rules/judge.ts';
 import { applyShot, newMatch, withdraw } from '../shared/rules/match.ts';
@@ -82,8 +82,13 @@ export class Room {
     const by = this.members.toSorted((a, b) => a.order - b.order);
     return by.find(s => s.connected) ?? by[0];
   }
-  get host(): { nick: string; target: number; count: number } { const { player, target } = this.chief; return { nick: player.nick, target, count: this.slots.length }; }
   get open(): boolean { return this.phase === 'waiting' && this.slots.length < this.options.size; }
+  /** 방 목록에 보일 내용. 들어갈 수 없거나 모두 끊겨 있으면 null */
+  get info(): RoomInfo | null {
+    if (!this.open || !this.members.some(s => s.connected)) return null;
+    const { player, target } = this.chief;
+    return { room: this.id, host: player.nick, options: this.options, target, count: this.members.length };
+  }
   /** 방에 남아 있는 사람 */
   private get members(): Slot[] { return this.slots.filter(s => !s.left); }
   get empty(): boolean { return this.members.length === 0; }

@@ -10,22 +10,20 @@ import { Records } from '../server/records.ts';
 import { RANKED_OPTIONS } from '../shared/protocol.ts';
 import { newMatch } from '../shared/rules/match.ts';
 import { withBrowser } from './browser.ts';
-import { checklist, user, wait } from './user.ts';
+import { checklist, PASSWORD, user, wait } from './user.ts';
 
 const shots = process.argv[2];
 const { expect, finish } = checklist(60);
 const dir = mkdtempSync(join(tmpdir(), 'carom-records-')), path = join(dir, 'test.db');
-const codes: string[] = [];
 {
   const db = new NodeDb(path), players = new Players(db), records = new Records(db);
-  const made = ['민수', '영희', '철수', '지우', '하늘바람별구름달빛'].map(nick => players.register(nick)!);
-  codes.push(made[0].code, made[1].code);
+  const made = ['민수', '영희', '철수', '지우', '하늘바람별구름달빛'].map(nick => players.register(nick, PASSWORD)!);
   for (let i = 0; i < 60; i++) {
     const a = i % 5, b = (a + 1 + i % 4) % 5, match = newMatch('three', RANKED_OPTIONS.rules, [{ name: '', target: 10 }, { name: '', target: 10 }]);
     match.winner = i % 11 === 0 ? 'draw' : a < b ? 0 : 1;
     match.players.forEach((p, s) => Object.assign(p, { score: match.winner === s || match.winner === 'draw' ? 10 : i % 9, innings: 18 + i % 13, highRun: 1 + (i + s) % 5 }));
     const at = Date.now() - (60 - i) * 86_400_000;
-    records.save({ key: String(i), options: { kind: 'three', seconds: 40, ...RANKED_OPTIONS }, players: [made[a].player.id, made[b].player.id], match, ending: i % 10 ? 'complete' : 'resign', startedAt: at }, at);
+    records.save({ key: String(i), options: { kind: 'three', seconds: 40, ...RANKED_OPTIONS }, players: [made[a].id, made[b].id], match, ending: i % 10 ? 'complete' : 'resign', startedAt: at }, at);
   }
   db.close();
 }
@@ -33,9 +31,7 @@ const app = await startApp({ port: 0, host: '127.0.0.1', dev: true, db: path });
 await withBrowser('chrome', '1400,900', host => withBrowser('edge', '1000,800', async guest => {
   const a = user(host, shots), b = user(guest, shots);
   await a.open(app.url, { mode: 'online', seconds: 0 });
-  await a.fill('code', codes[0]);
-  await a.press('이어하기');
-  await a.sees('방 만들기');
+  await a.login('민수');
   await a.press('전적과 순위표');
   await a.sees('최근 경기');
   await a.capture('book-mine');
@@ -52,19 +48,18 @@ await withBrowser('chrome', '1400,900', host => withBrowser('edge', '1000,800', 
   await wait(100);
   expect(!(await host.run(`!!document.querySelector('.book')`)), 'Esc로 닫는다');
 
-  await host.run(`document.querySelector('input[value=ranked]').click()`);
-  await a.sees('순위에 반영됩니다');
-  await a.capture('create-ranked');
-  expect(!(await host.run(`!!document.querySelector('input[name="샷 제한 시간"][value="0"]')`)), '공식 경기에서는 시간 제한 없음을 고를 수 없다');
-  await a.press('방 만들기');
-  await a.sees('이 링크를 보내세요');
-  await guest.send('Page.navigate', { url: await host.run(`document.querySelector('input[readonly]').value`) });
-  await b.fill('code', codes[1]);
-  await b.press('이어하기');
-  await b.sees('민수 님의 초대');
-  await b.capture('join-ranked');
-  expect((await b.text()).includes('공식 경기') && !(await guest.run(`!!document.getElementById('target')`)), '손님은 같은 목표로 참가한다');
-  await b.press('대결 참가');
+  await a.host(async () => {
+    await host.run(`document.querySelector('input[value=ranked]').click()`);
+    await a.sees('순위에 반영됩니다');
+    await a.capture('create-ranked');
+    expect(!(await host.run(`!!document.querySelector('input[name="샷 제한 시간"][value="0"]')`)), '공식 경기에서는 시간 제한 없음을 고를 수 없다');
+  });
+  await b.open(app.url, { mode: 'online' });
+  await b.login('영희');
+  await b.join('민수', async () => {
+    await b.capture('join-ranked');
+    expect((await b.text()).includes('공식 경기') && !(await guest.run(`!!document.getElementById('target')`)), '손님은 같은 목표로 참가한다');
+  });
   await a.sees('영희 님과의 전적');
   await a.press('경기장으로');
   await a.hold('KeyW', 900);

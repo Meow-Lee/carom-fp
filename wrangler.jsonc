@@ -6,8 +6,8 @@
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,
   "preview_urls": false,
-  // PAGE_ORIGIN: 이 주소에서 연 화면의 접속도 받는다. OWNER_HASH: 의견을 볼 주인 코드의 해시(scripts/owner-code.ts). 코드는 100비트 무작위 값이라 해시로 알아낼 수 없다
-  "vars": { "PAGE_ORIGIN": "https://meow-lee.github.io", "OWNER_HASH": "334aa0c79680a8be85bc0d355e3cb2390495aed3b0a2fdaa9fef621b38efeed2" },
+  // PAGE_ORIGIN: 이 주소에서 연 화면의 접속도 받는다. FEEDBACK_REPO: 플레이어의 의견을 이슈로 올릴 저장소
+  "vars": { "PAGE_ORIGIN": "https://meow-lee.github.io", "FEEDBACK_REPO": "Meow-Lee/carom-feedback" },
   "assets": { "directory": "./dist" },
   // 기본값은 접속이 있으면 5분까지 옛 코드로 돈다. 우리는 경기가 끝나기를 기다린 뒤 배포하므로 바로 바꾼다
   "durable_objects": { "bindings": [{ "name": "CLUB", "class_name": "Club" }], "code_update_strategy": { "mode": "immediate" } },

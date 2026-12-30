@@ -6,14 +6,21 @@ import { minCueLift } from '../shared/cue-lift.ts';
 import type { Point } from '../shared/physics/ball.ts';
 import type { Shot } from '../shared/physics/cue.ts';
 import { simulate } from '../shared/physics/simulate.ts';
+import { randomText } from '../server/players.ts';
 import { RANKED_OPTIONS, VERSION } from '../shared/protocol.ts';
 import type { ClientMsg, ServerMsg } from '../shared/protocol.ts';
 import { openingBalls, SETUPS } from '../shared/setups.ts';
 import { until } from './browser.ts';
 import { checklist, wait } from './user.ts';
 
-/** 점검용 플레이어의 닉네임과 복구 코드. data/는 저장소에 올라가지 않는다. */
-export const BOTS = ['점검봇1', '점검봇2'] as const, CODES = 'data/live-check.json';
+/** 점검용 플레이어의 닉네임 */
+export const BOTS = ['점검봇1', '점검봇2'] as const;
+/** 둘이 같이 쓰는 비밀번호. 처음에 만들어 둔다. data/는 저장소에 올라가지 않는다. */
+export function botPassword(): string {
+  const file = 'data/live-check-password.txt';
+  if (!existsSync(file)) { mkdirSync('data', { recursive: true }); writeFileSync(file, randomText(20)); }
+  return readFileSync(file, 'utf8');
+}
 
 type Msg<T extends ServerMsg['type']> = Extract<ServerMsg, { type: T }>;
 
@@ -37,15 +44,9 @@ if (import.meta.main) {
     await new Promise((ok, fail) => { ws.once('open', ok); ws.once('error', fail); });
     return c;
   };
-  const codes: string[] = existsSync(CODES) ? JSON.parse(readFileSync(CODES, 'utf8')) : [];
   const seats = [await enter(), await enter()];
   for (const [i, c] of seats.entries()) {
-    if (codes[i]) await c.ask({ type: 'hello', code: codes[i], v: VERSION }, 'welcome');
-    else {
-      codes[i] = (await c.ask({ type: 'register', nick: BOTS[i]!, v: VERSION }, 'welcome')).code!;
-      mkdirSync('data', { recursive: true });
-      writeFileSync(CODES, JSON.stringify(codes));
-    }
+    await c.ask({ type: 'login', nick: BOTS[i]!, password: botPassword(), v: VERSION }, 'welcome');
     c.send({ type: 'leave' });
   }
   const totals = async () => { const { totals: t } = (await seats[0]!.ask({ type: 'profile', kind: 'three' }, 'profile')).profile; return `${t.wins}승 ${t.losses}패`; };

@@ -1,11 +1,11 @@
-import { useState, useSyncExternalStore } from 'react';
-import { RANKED_OPTIONS, SHOT_SECONDS, TARGET_RANGE } from '../../shared/protocol.ts';
-import type { RoomOptions, RoomState } from '../../shared/protocol.ts';
+import { useEffect, useState, useSyncExternalStore } from 'react';
+import { PASSWORD_LENGTH, RANKED_OPTIONS, SHOT_SECONDS, TARGET_RANGE } from '../../shared/protocol.ts';
+import type { RoomInfo, RoomOptions, RoomState } from '../../shared/protocol.ts';
 import { RANKED } from '../../shared/records.ts';
 import { POINT_LABEL } from '../../shared/rules/match.ts';
 import { SETUPS } from '../../shared/setups.ts';
 import type { Game, View } from '../game/game.ts';
-import type { Invite, Net, NetView } from '../game/net.ts';
+import type { Net, NetView } from '../game/net.ts';
 import { Book, signed } from './Book.tsx';
 import { Talk } from './Chat.tsx';
 import { Choice } from './fields.tsx';
@@ -17,7 +17,7 @@ interface Props { game: Game; net: Net; view: View; enter: () => void }
 export function Online({ game, net, view, enter }: Props) {
   const n = useSyncExternalStore(net.subscribe, net.getView);
   const [book, setBook] = useState(false);
-  const records = n.nick && !n.newCode && (
+  const records = n.nick && (
     <>
       <button type="button" className="plain" onClick={() => setBook(!book)}>전적과 순위표</button>
       {book && <Book key={n.nick} net={net} start={n.room?.options.kind ?? view.settings.kind} close={() => setBook(false)} />}
@@ -31,12 +31,11 @@ export function Online({ game, net, view, enter }: Props) {
   return (
     <>
       {mode}
-      {n.newCode ? <NewCode code={n.newCode} done={() => net.codeSeen()} />
-        : !n.nick ? <SignIn net={net} n={n} />
-          : n.invite ? <Join game={game} net={net} view={view} invite={n.invite} />
-            : <Create game={game} net={net} view={view} nick={n.nick} owner={n.owner} />}
-      {records}
+      {!n.nick ? <SignIn net={net} n={n} />
+        : n.picked ? <Join game={game} net={net} view={view} room={n.picked} />
+          : <Lounge game={game} net={net} view={view} n={n} />}
       {n.error && <p role="alert">{n.error}</p>}
+      {records}
     </>
   );
 }
@@ -50,40 +49,22 @@ function Lost({ n }: { n: NetView }) {
 
 function SignIn({ net, n }: { net: Net; n: NetView }) {
   const [nick, setNick] = useState('');
-  const [code, setCode] = useState('');
-  if (n.signingIn) return <p className="plain">접속하는 중입니다.</p>;
+  const [password, setPassword] = useState('');
   return (
-    <>
-      {n.invite && <p className="plain">{n.invite.host} 님이 대결에 초대했습니다. 먼저 닉네임을 정해 주세요.</p>}
-      <form onSubmit={e => { e.preventDefault(); net.register(nick); }}>
-        <label htmlFor="nick">닉네임</label>
-        <span className="row"><input id="nick" type="text" maxLength={12} required value={nick} onChange={e => setNick(e.target.value)} /><button type="submit">시작</button></span>
-        <small>서버에는 닉네임과 경기 기록만 저장합니다. 닉네임은 순위표에 보이니 실명은 쓰지 마세요.</small>
-      </form>
-      <form onSubmit={e => { e.preventDefault(); net.signIn(code); }}>
-        <label htmlFor="code">다른 기기에서 쓰던 닉네임이 있으면 복구 코드</label>
-        <span className="row"><input id="code" type="text" maxLength={40} required autoComplete="off" value={code} onChange={e => setCode(e.target.value)} /><button type="submit" className="plain">이어하기</button></span>
-      </form>
-    </>
+    <form onSubmit={e => { e.preventDefault(); net.login(nick, password); }}>
+      <label htmlFor="nick">닉네임</label>
+      <input id="nick" type="text" maxLength={12} required autoComplete="username" value={nick} onChange={e => setNick(e.target.value)} />
+      <label htmlFor="password">비밀번호</label>
+      <Password id="password" kind="current-password" value={password} change={setPassword} />
+      <button type="submit" disabled={n.signingIn}>{n.signingIn ? '접속하는 중' : '접속하기'}</button>
+      <small>처음 쓰는 닉네임이면 새로 만들고, 쓰던 닉네임이면 전적을 이어 갑니다. 닉네임은 순위표에 보이니 실명은 쓰지 마세요.</small>
+      <small>비밀번호는 잊으면 되찾을 수 없습니다. <b>다른 곳에서 쓰는 비밀번호는 쓰지 마세요.</b></small>
+    </form>
   );
 }
 
-function NewCode({ code, done }: { code: string; done: () => void }) {
-  return (
-    <div className="notice">
-      <b>복구 코드를 적어 두세요</b>
-      다른 기기에서 이어 하거나 브라우저 기록을 지웠을 때 필요합니다. 잃어버리면 이 닉네임을 되찾을 수 없습니다.
-      <p className="code">{code}</p>
-      <span className="row"><Copy text={code} /><button type="button" onClick={done}>적어 두었습니다</button></span>
-    </div>
-  );
-}
-
-function Copy({ text }: { text: string }) {
-  const [done, setDone] = useState('');
-  // http 주소(같은 공유기의 다른 PC)에서는 복사 기능이 막혀 있을 수 있다
-  const copy = () => (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(() => setDone('복사했습니다'), () => setDone('직접 선택해 복사해 주세요'));
-  return <button type="button" className="plain" onClick={() => void copy()}>{done || '복사'}</button>;
+function Password({ id, kind, value, change }: { id: string; kind: 'current-password' | 'new-password'; value: string; change: (v: string) => void }) {
+  return <input id={id} type="password" minLength={PASSWORD_LENGTH.min} maxLength={PASSWORD_LENGTH.max} required autoComplete={kind} placeholder={`${PASSWORD_LENGTH.min}자 이상`} value={value} onChange={e => change(e.target.value)} />;
 }
 
 function Rename({ net, nick, close }: { net: Net; nick: string; close: () => void }) {
@@ -91,32 +72,77 @@ function Rename({ net, nick, close }: { net: Net; nick: string; close: () => voi
   return (
     <form onSubmit={e => { e.preventDefault(); if (next.trim() === nick) close(); else net.rename(next); }}>
       <label htmlFor="rename">새 닉네임</label>
-      <span className="row"><input id="rename" type="text" maxLength={12} required autoFocus value={next} onChange={e => setNext(e.target.value)} /><button type="submit">바꾸기</button><button type="button" className="plain" onClick={close}>취소</button></span>
-      <small>전적과 복구 코드는 그대로입니다. 상대의 전적에도 새 닉네임으로 보입니다.</small>
+      <span className="row"><input id="rename" type="text" maxLength={12} required autoFocus value={next} onChange={e => setNext(e.target.value)} /><button type="submit">바꾸기</button></span>
+      <small>전적과 비밀번호는 그대로입니다. 상대의 전적에도 새 닉네임으로 보입니다.</small>
+      <button type="button" className="plain" onClick={close}>취소</button>
     </form>
   );
 }
 
-/** 접속한 닉네임과 그 설정. 바꾸면 닉네임이 key라서 처음 모습으로 돌아간다. */
-function Account({ net, nick, owner }: { net: Net; nick: string; owner: boolean }) {
-  const [doing, setDoing] = useState<'rename' | 'reissue' | null>(null);
+function NewPassword({ net, nick, close }: { net: Net; nick: string; close: () => void }) {
+  const [next, setNext] = useState('');
+  return (
+    <form onSubmit={e => { e.preventDefault(); net.setPassword(next); }}>
+      <label htmlFor="new-password">새 비밀번호</label>
+      {/* 브라우저의 비밀번호 관리자가 어느 닉네임의 것인지 알게 한다 */}
+      <input type="text" autoComplete="username" value={nick} readOnly hidden />
+      <span className="row"><Password id="new-password" kind="new-password" value={next} change={setNext} /><button type="submit">바꾸기</button></span>
+      <small>접속해 둔 다른 기기에서는 새 비밀번호로 다시 들어와야 합니다.</small>
+      <button type="button" className="plain" onClick={close}>취소</button>
+    </form>
+  );
+}
+
+/** 접속한 닉네임과 그 설정 */
+function Account({ net, n, nick }: { net: Net; n: NetView; nick: string }) {
+  const [doing, setDoing] = useState<'choose' | 'rename' | 'password' | null>(null);
+  useEffect(() => { if (n.notice) setDoing(null); }, [n.notice]); // 바꾸기를 마쳤다
   return (
     <>
-      <p className="plain"><b>{nick}</b> 님으로 접속했습니다.</p>
-      {owner ? null : doing === 'rename' ? <Rename net={net} nick={nick} close={() => setDoing(null)} />
-        : doing === 'reissue' ? <span className="row"><small>예전 복구 코드는 바로 쓸 수 없게 됩니다.</small><button type="button" className="plain" onClick={() => net.send({ type: 'reissue' })}>새로 받기</button><button type="button" className="plain" onClick={() => setDoing(null)}>취소</button></span>
-          : <span className="row"><button type="button" className="plain" onClick={() => setDoing('rename')}>닉네임 바꾸기</button><button type="button" className="plain" onClick={() => setDoing('reissue')}>복구 코드 다시 받기</button></span>}
+      <span className="row"><span><b>{nick}</b> 님으로 접속했습니다.</span><button type="button" className="plain" aria-expanded={doing !== null} onClick={() => setDoing(doing ? null : 'choose')}>내 설정</button></span>
+      {n.notice && <p className="plain" role="status">{n.notice}</p>}
+      {doing === 'rename' ? <Rename net={net} nick={nick} close={() => setDoing(null)} />
+        : doing === 'password' ? <NewPassword net={net} nick={nick} close={() => setDoing(null)} />
+          : doing && <span className="buttons"><button type="button" className="plain" onClick={() => setDoing('rename')}>닉네임 바꾸기</button><button type="button" className="plain" onClick={() => setDoing('password')}>비밀번호 바꾸기</button><button type="button" className="plain" onClick={() => net.logout()}>로그아웃</button></span>}
     </>
   );
 }
 
-function Create({ game, net, view, nick, owner }: { game: Game; net: Net; view: View; nick: string; owner: boolean }) {
+/** 접속한 뒤 방에 들어가기 전: 참가할 방을 고르거나 새로 만든다. */
+function Lounge({ game, net, view, n }: { game: Game; net: Net; view: View; n: NetView }) {
+  const [making, setMaking] = useState(false);
+  if (making) return <Create game={game} net={net} view={view} close={() => setMaking(false)} />;
+  return (
+    <>
+      <Account net={net} n={n} nick={n.nick!} />
+      <Rooms net={net} rooms={n.rooms} />
+      <button type="button" onClick={() => { net.pick(null); setMaking(true); }}>새 방 만들기</button>
+    </>
+  );
+}
+
+function Rooms({ net, rooms }: { net: Net; rooms: RoomInfo[] | null }) {
+  return (
+    <section className="rooms">
+      <h2>기다리는 방{rooms?.length ? ` ${rooms.length}개` : ''}</h2>
+      {rooms && !rooms.length && <p className="plain">지금은 기다리는 방이 없습니다. 방을 만들면 접속한 사람 모두의 목록에 바로 보입니다.</p>}
+      <ul>
+        {rooms?.map(r => (
+          <li key={r.room}>
+            <span><b>{r.host}</b> {r.count}/{r.options.size}명<small>{describe(r.options)} · 목표 {r.target * POINT_LABEL[r.options.kind]}점</small></span>
+            <button type="button" aria-label={`${r.host} 님의 방에 참가`} onClick={() => net.pick(r)}>참가</button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function Create({ game, net, view, close }: { game: Game; net: Net; view: View; close: () => void }) {
   const { settings } = view, { kind, seconds, ranked } = settings;
   const options: RoomOptions = ranked ? { kind, seconds: seconds || 40, ...RANKED_OPTIONS } : { kind, rules: settings.rules, seconds, ranked: false, size: settings.size, team: settings.size === 4 && settings.team };
   const min = ranked ? RANKED.minTarget : TARGET_RANGE.min;
   return (
-    <>
-    <Account key={nick} net={net} nick={nick} owner={owner} />
     <form onSubmit={e => { e.preventDefault(); net.send({ type: 'create', options, target: Math.max(min, settings.target[kind]), height: settings.height }); }}>
       <Choice label="종목" value={kind} options={{ three: SETUPS.three.name, four: SETUPS.four.name }} onChange={k => game.change({ kind: k })} />
       <Choice label="경기 종류" value={ranked ? 'ranked' : 'free'} options={{ free: '자유 경기', ranked: '공식 경기' }} onChange={v => game.change({ ranked: v === 'ranked' })} />
@@ -126,8 +152,8 @@ function Create({ game, net, view, nick, owner }: { game: Game; net: Net; view: 
       <Choice label="샷 제한 시간" value={String(options.seconds)} options={Object.fromEntries(SHOT_SECONDS.filter(s => s || !ranked).map(s => [String(s), s ? `${s}초` : '없음']))} onChange={s => game.change({ seconds: Number(s) })} />
       {!ranked && kind === 'four' && <FourRules rules={settings.rules} change={p => game.change(p)} />}
       <button type="submit">방 만들기</button>
+      <button type="button" className="plain" onClick={close}>방 목록으로</button>
     </form>
-    </>
   );
 }
 
@@ -138,14 +164,14 @@ function describe(o: RoomOptions): string {
   ].join(' · ');
 }
 
-function Join({ game, net, view, invite }: { game: Game; net: Net; view: View; invite: Invite }) {
-  const { kind } = invite.options, { settings } = view;
+function Join({ game, net, view, room }: { game: Game; net: Net; view: View; room: RoomInfo }) {
+  const { kind, ranked, size } = room.options, { settings } = view;
   return (
-    <form onSubmit={e => { e.preventDefault(); net.send({ type: 'join', room: invite.room, target: settings.target[kind], height: settings.height }); }}>
-      <p className="plain"><b>{invite.host}</b> 님의 초대 ({invite.options.ranked ? '둘 다 ' : ''}목표 {invite.target * POINT_LABEL[kind]}점)<br />{describe(invite.options)}{invite.options.size > 2 && <><br />지금 {invite.count}명이 기다립니다.</>}</p>
-      <BodyFields settings={settings} kind={kind} target={!invite.options.ranked} change={p => game.change(p)} />
+    <form onSubmit={e => { e.preventDefault(); net.send({ type: 'join', room: room.room, target: settings.target[kind], height: settings.height }); }}>
+      <p className="plain"><b>{room.host}</b> 님의 방 ({ranked ? '둘 다 ' : ''}목표 {room.target * POINT_LABEL[kind]}점)<br />{describe(room.options)}{size > 2 && <><br />지금 {room.count}명이 기다립니다.</>}</p>
+      <BodyFields settings={settings} kind={kind} target={!ranked} change={p => game.change(p)} />
       <button type="submit">대결 참가</button>
-      <button type="button" className="plain" onClick={() => net.forgetInvite()}>참가하지 않기</button>
+      <button type="button" className="plain" onClick={() => net.pick(null)}>방 목록으로</button>
     </form>
   );
 }
@@ -154,14 +180,9 @@ function InRoom({ net, n, view, enter }: { net: Net; n: NetView; view: View; ent
   const room = n.room!, { size } = room.options, many = room.seats.length > 2;
   const [quitting, setQuitting] = useState(false);
   if (room.phase === 'waiting' || !view.match) {
-    const link = `${n.origin ? `${n.origin}/` : location.origin + location.pathname}?room=${room.room}`;
-    const local = !n.origin && ['localhost', '127.0.0.1'].includes(location.hostname);
     return (
       <>
-        {n.newCode && <NewCode code={n.newCode} done={() => net.codeSeen()} />}
-        <p className="plain">친구에게 이 링크를 보내세요. {size === 2 ? '들어오면 바로 시작합니다.' : room.options.team ? '네 명이 모이면 방장이 시작합니다.' : `${size}명이 모이면 바로 시작합니다.`}<br />{describe(room.options)}</p>
-        <span className="row"><input type="text" readOnly aria-label="초대 링크" value={link} onFocus={e => e.target.select()} /><Copy text={link} /></span>
-        {local && <small>지금은 이 PC에서만 열리는 주소입니다. 다른 곳에 있는 친구와 하려면 서버를 npm run share로 켜 주세요.</small>}
+        <p className="plain">방 목록에 올렸습니다. 친구에게는 게임 주소와 내 닉네임을 알려 주세요. {size === 2 ? '들어오면 바로 시작합니다.' : room.options.team ? '네 명이 모이면 방장이 시작합니다.' : `${size}명이 모이면 바로 시작합니다.`}<br />{describe(room.options)}</p>
         {size > 2 && <Lobby net={net} room={room} />}
         <button type="button" className="plain" onClick={() => net.leave()}>{room.seats.length > 1 ? '방 나가기' : '방 닫기'}</button>
       </>

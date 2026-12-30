@@ -8,13 +8,12 @@ import { minCueLift } from '../shared/cue-lift.ts';
 import type { Point } from '../shared/physics/ball.ts';
 import type { Shot } from '../shared/physics/cue.ts';
 import { simulate } from '../shared/physics/simulate.ts';
-import { hashCode } from '../server/players.ts';
 import { RANKED_OPTIONS, VERSION } from '../shared/protocol.ts';
 import type { ClientMsg, ServerMsg } from '../shared/protocol.ts';
 import { openingBalls, SETUPS } from '../shared/setups.ts';
 import { remove, startCloud } from './cloud.ts';
 import { until } from './browser.ts';
-import { checklist, wait } from './user.ts';
+import { checklist, PASSWORD, wait } from './user.ts';
 
 const { expect, finish } = checklist(110);
 type Msg<T extends ServerMsg['type']> = Extract<ServerMsg, { type: T }>;
@@ -34,9 +33,8 @@ async function enter(url: string) {
   return c;
 }
 
-const OWNER_CODE = 'AAAA-1111-AAAA-1111-AAAA';
 const data = mkdtempSync(join(tmpdir(), 'carom-cloud-'));
-let cloud = await startCloud(data, undefined, ['--var', 'UPDATE_KEY:test-key', '--var', `OWNER_HASH:${hashCode(OWNER_CODE)}`]);
+let cloud = await startCloud(data, undefined, ['--var', 'UPDATE_KEY:test-key']);
 try {
   const page = await fetch(cloud.url.replace('localhost', '127.0.0.1'));
   expect(page.headers.get('content-security-policy')?.includes("frame-ancestors 'none'"), '화면 파일과 보안 헤더');
@@ -49,21 +47,16 @@ try {
   expect(!await from('https://evil.example') && !await from('https://meow-lee.github.io.evil.example'), '다른 사이트의 접속은 막는다');
   expect(await from('https://meow-lee.github.io'), 'GitHub Pages에서 연 화면의 접속은 받는다');
 
-  const owner = await enter(cloud.url);
-  const refused = await owner.ask({ type: 'register', nick: 'Admin', v: VERSION }, 'denied');
-  const welcome = await owner.ask({ type: 'hello', code: OWNER_CODE, v: VERSION }, 'welcome');
-  expect(refused.reason === 'nick' && welcome.owner && welcome.nick === 'Admin', 'Admin은 만들 수 없고 주인 코드로만 들어간다');
-  owner.ws.close();
-
   // 주소 하나에서 한 시간에 만들 수 있는 닉네임이 20개라 방은 10개까지다.
   // 방 여러 개에서 나란히 쳐서 결과를 Node의 계산과 비교한다
   let compared = 0, blown = 0, wrong = 0;
-  const codes: string[] = [];
+  const tokens: string[] = [];
   await Promise.all(Array.from({ length: 10 }, async (_, r) => {
     const kind = r % 2 ? 'four' as const : 'three' as const, { table } = SETUPS[kind];
     const seats = [await enter(cloud.url), await enter(cloud.url)];
-    for (const [i, c] of seats.entries()) { const w = await c.ask({ type: 'register', nick: `방${r}_${i}`, v: VERSION }, 'welcome'); if (r === 0) codes.push(w.code!); }
+    for (const [i, c] of seats.entries()) { const w = await c.ask({ type: 'login', nick: `방${r}_${i}`, password: PASSWORD, v: VERSION }, 'welcome'); if (r === 0) tokens.push(w.token!); }
     const { state } = await seats[0].ask({ type: 'create', options: { kind, seconds: 40, ...RANKED_OPTIONS, ranked: false }, target: 100, height: 170 }, 'state');
+    await until(() => seats[1].last('rooms')?.rooms.some(l => l.room === state.room));
     await seats[1].ask({ type: 'join', room: state.room, target: 100, height: 170 }, 'state');
     let balls: Point[] = openingBalls(kind, 0), turn: 0 | 1 = 0;
     const end = Date.now() + 30_000;
@@ -86,8 +79,8 @@ try {
 
   // 공식 경기: 순위 점수와 하루 세 판 제한
   const [a, b] = [await enter(cloud.url), await enter(cloud.url)];
-  await a.ask({ type: 'hello', code: codes[0], v: VERSION }, 'welcome');
-  await b.ask({ type: 'hello', code: codes[1], v: VERSION }, 'welcome');
+  await a.ask({ type: 'hello', token: tokens[0], v: VERSION }, 'welcome');
+  await b.ask({ type: 'hello', token: tokens[1], v: VERSION }, 'welcome');
   a.send({ type: 'leave' });
   await wait(200);
   const { state } = await a.ask({ type: 'create', options: { kind: 'three', seconds: 40, ...RANKED_OPTIONS }, target: 10, height: 170 }, 'state');
@@ -116,7 +109,9 @@ try {
   await cloud.close();
   cloud = await startCloud(data);
   const again = await enter(cloud.url);
-  await again.ask({ type: 'hello', code: codes[0], v: VERSION }, 'welcome');
+  const refused = await again.ask({ type: 'login', nick: '방0_0', password: 'wrong', v: VERSION }, 'denied');
+  const known = await again.ask({ type: 'login', nick: '방0_0', password: PASSWORD, v: VERSION }, 'welcome');
+  expect(refused.reason === 'password' && !known.made, '껐다 켜도 비밀번호로 들어온다');
   const { profile } = await again.ask({ type: 'profile', kind: 'three' }, 'profile');
   expect(profile.totals.wins === 4 && profile.totals.losses === 1 && profile.standing.rating > 1530, `껐다 켜도 전적이 남는다: ${profile.totals.wins}승 ${profile.totals.losses}패, ${profile.standing.rating}점`);
 } finally {

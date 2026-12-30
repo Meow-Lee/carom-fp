@@ -2,17 +2,17 @@
 // 사용: node scripts/check-touch.ts [https://주소] [스크린샷 폴더]   주소를 주면 연습과 AI만 본다
 import WebSocket from 'ws';
 import { startApp } from '../server/app.ts';
-import { hashCode } from '../server/players.ts';
+import type { Note } from '../server/feedback.ts';
 import { VERSION } from '../shared/protocol.ts';
 import type { ClientMsg } from '../shared/protocol.ts';
 import { until, withBrowser } from './browser.ts';
 import type { Page } from './browser.ts';
-import { checklist, user, wait } from './user.ts';
+import { checklist, PASSWORD, user, wait } from './user.ts';
 
 const args = process.argv.slice(2), live = args.find(a => a.startsWith('https://')), shots = args.find(a => a !== live);
 const { expect, finish } = checklist(110);
-const OWNER_CODE = 'AAAA-1111-AAAA-1111-AAAA';
-const app = live ? { url: live, close: async () => {} } : await startApp({ port: 0, host: '127.0.0.1', dev: true, db: ':memory:', ownerHash: hashCode(OWNER_CODE) });
+const notes: Note[] = [];
+const app = live ? { url: live, close: async () => {} } : await startApp({ port: 0, host: '127.0.0.1', dev: true, db: ':memory:', post: async n => { notes.push(n); return true; } });
 
 /** 게임이 만든 소리 장치와, 장치마다 낸 소리의 수를 센다. */
 const LISTEN = `{
@@ -153,7 +153,8 @@ const alone = withBrowser('chrome', '1000,800', async page => {
     await p.capture('touch-feedback');
     await p.tap('보내기');
     await p.sees('보냈습니다');
-    expect(true, '의견을 보낸다');
+    await until(() => notes.length);
+    expect(notes[0].text === '큐가 조금 짧아요' && notes[0].touch && notes[0].nick === null, '접속하지 않고도 의견을 보낸다');
   }
 
   // AI와 한 번씩 주고받는다
@@ -173,31 +174,40 @@ const alone = withBrowser('chrome', '1000,800', async page => {
   expect(page.errors.length === 0, '오류 없음');
 });
 
-/** 화면 없이 방에 들어오는 사람 */
-function extra(room: string, nick: string): Promise<{ send(m: ClientMsg): void; close(): void }> {
+/** 화면 없이, 목록의 첫 방에 들어오는 사람 */
+function extra(nick: string): Promise<{ send(m: ClientMsg): void; close(): void }> {
   const ws = new WebSocket(app.url.replace('http', 'ws') + 'ws'), send = (m: ClientMsg) => ws.send(JSON.stringify(m));
   return new Promise(ok => ws.on('message', d => {
     const m = JSON.parse(String(d));
     if (m.type === 'beat') send({ type: 'beat' });
-    if (m.type === 'welcome') { send({ type: 'join', room, target: 10, height: 170 }); ok({ send, close: () => ws.close() }); }
-  }).on('open', () => send({ type: 'register', nick, v: VERSION })));
+    if (m.type === 'rooms' && m.rooms[0]) { send({ type: 'join', room: m.rooms[0].room, target: 10, height: 170 }); ok({ send, close: () => ws.close() }); }
+  }).on('open', () => send({ type: 'login', nick, password: PASSWORD, v: VERSION })));
 }
 
 const together = live ? null : withBrowser('chrome', '1000,800', mobile => withBrowser('edge', '1200,800', async desk => {
   const p = await phone(mobile, 844, 390), d = user(desk, shots);
   await p.open(app.url, { mode: 'online', size: 4 });
-  await p.fill('nick', 'Admin'); await p.tap('시작'); await p.sees('쓸 수 없는 닉네임');
-  await p.fill('nick', '민준'); await p.tap('시작'); await p.tap('적어 두었습니다');
-  await p.tap('닉네임 바꾸기'); await p.fill('rename', '민수');
+  const enter = async (nick: string) => { await p.fill('nick', nick); await p.fill('password', PASSWORD); await p.tap('접속하기'); };
+  await enter('Admin'); await p.sees('쓸 수 없는 닉네임');
+  await p.capture('touch-login');
+  await enter('민준'); await p.sees('민준 님으로 접속했습니다');
+  await p.tap('내 설정'); await p.tap('닉네임 바꾸기'); await p.fill('rename', '민수');
   await p.capture('touch-rename');
   await p.tap('바꾸기'); await p.sees('민수 님으로 접속했습니다');
   expect(true, 'Admin은 쓸 수 없고, 닉네임을 바꿀 수 있다');
-  await p.tap('방 만들기');
-  const link = await until(() => mobile.run(`document.querySelector('input[readonly]')?.value`)) as string, room = new URL(link).searchParams.get('room')!;
-  await desk.send('Page.navigate', { url: link });
-  await d.fill('code', OWNER_CODE); await d.press('이어하기'); await d.sees('민수 님의 초대'); await d.press('대결 참가');
-  await p.sees('Admin');
-  const others = [await extra(room, '철수'), await extra(room, '지우')];
+  await d.open(app.url, { mode: 'online' });
+  await d.login('영희');
+  await d.host();
+  await p.sees('영희 1/2명', 3);
+  await p.capture('touch-rooms');
+  await p.tap('참가'); await p.sees('영희 님의 방 (');
+  await p.capture('touch-join');
+  await p.tap('방 목록으로'); await d.press('방 닫기'); await p.sees('지금은 기다리는 방이 없습니다', 3);
+  expect(true, '방 목록이 저절로 바뀐다');
+  await p.tap('새 방 만들기'); await p.tap('방 만들기'); await p.sees('방 목록에 올렸습니다');
+  await d.join('민수');
+  await p.sees('영희');
+  const others = [await extra('철수'), await extra('지우')];
   await p.tap('경기장으로'); await d.press('경기장으로');
   await p.sees('흰 공을 칠 차례');
   others[0].send({ type: 'chat', text: '휴대폰으로도 되네요' });
@@ -218,16 +228,10 @@ const together = live ? null : withBrowser('chrome', '1000,800', mobile => withB
   await p.swipe(200, 200, 200, 0);
   await d.capture('touch-seen');
   await p.shoot(5);
-  await Promise.all([p.sees('Admin 님이 칠 차례', 20), d.sees('Admin 차례', 20)]);
+  await Promise.all([p.sees('영희 님이 칠 차례', 20), d.sees('영희 차례', 20)]);
   const board = (page: Page) => page.run(`document.querySelector('.score').textContent`);
   expect(await board(mobile) === await board(desk), '휴대폰에서 친 샷이 PC 화면과 같다');
   for (const page of [mobile, desk]) { for (const e of page.errors) console.error(e); expect(page.errors.length === 0, '온라인 화면 오류 없음'); }
-  await desk.run('document.exitPointerLock()');
-  await d.press('받은 의견 보기');
-  // 의견은 옆에서 따로 보내므로 올 때까지 새로 고친다
-  await until(async () => { if ((await d.text()).includes('큐가 조금 짧아요')) return true; await d.press('새로 고침'); return false; }, 40);
-  await d.capture('inbox');
-  expect((await d.text()).includes('닉네임 없음 · 휴대폰') && !(await mobile.run(`document.body.innerText`) as string).includes('받은 의견'), '받은 의견은 주인에게만 보인다');
   for (const o of others) o.close();
 }));
 await Promise.all([alone, together]);

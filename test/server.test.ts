@@ -4,8 +4,10 @@ import WebSocket from 'ws';
 import { HEADERS, startApp } from '../server/app.ts';
 import { NodeDb } from '../server/db-node.ts';
 import { BEAT, DRAIN_LIMIT, Hub, MAX_MISSED } from '../server/hub.ts';
-import { cleanNick, hashCode, isReserved, Players } from '../server/players.ts';
-import { Feedback } from '../server/feedback.ts';
+import { cleanNick, isReserved, MAX_SESSIONS, Players } from '../server/players.ts';
+import { Feedback, PER_DAY, RETRY } from '../server/feedback.ts';
+import type { Note } from '../server/feedback.ts';
+import { toGitHub, toIssue } from '../server/issues.ts';
 import { Records } from '../server/records.ts';
 import { AWAY_LIMIT } from '../server/room.ts';
 import { CHAT, cleanChat } from '../shared/chat.ts';
@@ -17,6 +19,7 @@ import type { ClientMsg, RoomState, ServerMsg, ShotResult } from '../shared/prot
 import { SETUPS } from '../shared/setups.ts';
 
 const OPTIONS = { kind: 'three', seconds: 40, ranked: false, size: 2, team: false, rules: { finish: true, missPenalty: false } } as const;
+const PW = 'pass1234';
 const POSE = { x: 0, y: -1.5, z: 1.6, yaw: 0, pitch: 0, fx: 0, fy: -1.5, cue: null, act: null, left: true };
 
 /** 가짜 연결. 받은 메시지를 모아 둔다. */
@@ -25,12 +28,12 @@ function client(hub: Hub, ip = '1') {
   const closed: number[] = [];
   let conn: ReturnType<Hub['connect']>;
   const c = {
-    got, closed, code: '',
+    got, closed, token: '',
     /** false면 인터넷이 끊긴 것처럼 서버의 확인에 답하지 않는다 */
     awake: true,
     send: (m: ClientMsg | object) => conn.message(JSON.stringify(m)),
     drop: () => conn.close(),
-    open: () => { conn = hub.connect({ send: t => { const m = JSON.parse(t) as ServerMsg; if (m.type === 'beat') { if (c.awake) conn.message('{"type":"beat"}'); return; } if (m.type === 'welcome' && m.code) c.code = m.code; got.push(m); }, close: n => { closed.push(n); conn.close(); } }, ip); return c; },
+    open: () => { conn = hub.connect({ send: t => { const m = JSON.parse(t) as ServerMsg; if (m.type === 'beat') { if (c.awake) conn.message('{"type":"beat"}'); return; } if (m.type === 'welcome' && m.token) c.token = m.token; got.push(m); }, close: n => { closed.push(n); conn.close(); } }, ip); return c; },
     state: () => (got.findLast(m => m.type === 'state') as { state: RoomState }).state,
     last: <T extends ServerMsg['type']>(type: T) => got.findLast(m => m.type === type) as Extract<ServerMsg, { type: T }>,
     result: () => (got.findLast(m => m.type === 'shot') as { result: ShotResult } | undefined)?.result,
@@ -46,36 +49,43 @@ function aim(state: { balls: { x: number; y: number }[] }, cue: 0 | 1, angle: nu
 
 describe('플레이어', () => {
   const players = () => new Players(new NodeDb(':memory:'));
-  it('코드로 다시 찾고, 소문자나 줄표 없이 넣어도 된다', () => {
-    const p = players(), made = p.register('민수')!;
-    expect(made.code).toMatch(/^(\w{4}-){4}\w{4}$/);
-    expect(p.find(made.code.toLowerCase().replaceAll('-', ''))).toEqual(made.player);
-    expect(p.find('0000-0000-0000-0000-0000')).toBeNull();
+  it('비밀번호가 맞아야 찾고, 닉네임의 대소문자는 가리지 않는다', () => {
+    const p = players(), made = p.register('Kim', '비밀번호1')!;
+    expect(p.check('kIM', '비밀번호1')).toEqual(made);
+    expect(p.check('Kim', '비밀번호1'.normalize('NFD'))).toEqual(made); // 맥에서 넣은 한글
+    expect([p.check('Kim', '비밀번호2'), p.check('Lee', '비밀번호1')]).toEqual([null, null]);
+    expect(p.register('kIM', PW)).toBeNull();
+    expect([p.has('KIM'), p.has('Lee')]).toEqual([true, false]);
   });
-  it('DB에는 코드를 그대로 저장하지 않는다', () => {
-    const db = new NodeDb(':memory:'), { code } = new Players(db).register('민수')!;
-    expect(JSON.stringify(db.all('SELECT * FROM players'))).not.toContain(code.slice(0, 9));
+  it('DB에는 비밀번호와 토큰을 그대로 저장하지 않고, 같은 비밀번호도 다르게 저장한다', () => {
+    const db = new NodeDb(':memory:'), p = new Players(db), tokens = ['민수', '영희'].map(n => p.open(p.register(n, PW)!.id));
+    const saved = db.all<{ password: string }>('SELECT * FROM players'), text = JSON.stringify([saved, db.all('SELECT * FROM sessions')]);
+    for (const secret of [PW, ...tokens]) expect(text).not.toContain(secret);
+    expect(saved[0].password).not.toBe(saved[1].password);
   });
-  it('대소문자만 다른 닉네임은 겹친다', () => { const p = players(); p.register('Kim'); expect(p.register('kIM')).toBeNull(); });
-  it('재발급하면 예전 코드는 쓸 수 없다', () => {
-    const p = players(), a = p.register('민수')!, code = p.reissue(a.player.id);
-    expect(p.find(a.code)).toBeNull();
-    expect(p.find(code)).toEqual(a.player);
+  it('토큰은 기기마다 따로고, 가장 오래 쓰지 않은 것부터 끊는다', () => {
+    const p = players(), me = p.register('민수', PW)!, tokens = Array.from({ length: MAX_SESSIONS }, (_, i) => p.open(me.id, i));
+    expect(p.find(tokens[0], 100)).toEqual(me); // 방금 썼다
+    const last = p.open(me.id, 101);
+    expect([tokens[0], tokens[1], tokens[2], last].map(t => p.find(t) !== null)).toEqual([true, false, true, true]);
+    p.close(last);
+    expect(p.find(last)).toBeNull();
   });
-  it('닉네임을 바꿔도 코드는 그대로고, 남의 닉네임으로는 바꿀 수 없다', () => {
-    const p = players(), a = p.register('Kim')!, b = p.register('민수')!;
-    expect(p.rename(b.player.id, 'KIM')).toBeNull();
-    expect(p.rename(a.player.id, 'KIM')).toEqual({ id: a.player.id, nick: 'KIM' });
-    expect(p.rename(b.player.id, '철수')!.nick).toBe('철수');
-    expect(p.find(b.code)!.nick).toBe('철수');
-    expect(p.register('민수')).not.toBeNull();
+  it('비밀번호를 바꾸면 이 기기만 남고 다른 기기의 접속은 끊긴다', () => {
+    const p = players(), me = p.register('민수', PW)!, other = p.register('영희', PW)!, [here, there, hers] = [p.open(me.id), p.open(me.id), p.open(other.id)];
+    p.setPassword(me.id, '새비밀번호', here);
+    expect([here, there, hers].map(t => p.find(t)?.nick)).toEqual(['민수', undefined, '영희']);
+    expect([p.check('민수', PW), p.check('민수', '새비밀번호')]).toEqual([null, me]);
   });
-  it('주인의 닉네임은 정해진 코드로만 들어온다', () => {
-    const p = players(), early = p.register('admin')!, id = p.reserveOwner(hashCode('AAAA-1111'));
-    expect(p.find(early.code)).toBeNull();
-    expect(p.find('aaaa1111')!.id).toBe(id);
-    expect(p.reserveOwner(hashCode('BBBB-2222'))).toBe(id);
-    expect(p.find('AAAA-1111')).toBeNull();
+  it('닉네임을 바꿔도 비밀번호와 토큰은 그대로고, 남의 닉네임으로는 바꿀 수 없다', () => {
+    const p = players(), a = p.register('Kim', PW)!, b = p.register('민수', PW)!, token = p.open(b.id);
+    expect(p.rename(b.id, 'KIM')).toBeNull();
+    expect(p.rename(a.id, 'KIM')).toEqual({ id: a.id, nick: 'KIM' });
+    expect(p.rename(b.id, '철수')!.nick).toBe('철수');
+    expect([p.find(token)!.nick, p.check('철수', PW)!.id]).toEqual(['철수', b.id]);
+    expect(p.register('민수', PW)).not.toBeNull();
+  });
+  it('만든 사람으로 오해할 수 있는 닉네임을 가려낸다', () => {
     expect(['Admin', 'ＡＤＭＩＮ', 'ad-min', '운영자', '관리자_'].every(isReserved)).toBe(true);
     expect(['민수', 'Adminton'].some(isReserved)).toBe(false);
   });
@@ -112,17 +122,17 @@ describe('온라인 경기', () => {
 
   function game(options: object = OPTIONS, target = 5) {
     const a = client(hub), b = client(hub);
-    a.send({ type: 'register', nick: '민수', v: VERSION });
-    b.send({ type: 'register', nick: '영희', v: VERSION });
+    a.send({ type: 'login', nick: '민수', password: PW, v: VERSION });
+    b.send({ type: 'login', nick: '영희', password: PW, v: VERSION });
     a.send({ type: 'create', options, target, height: 170 });
     const { room } = a.state();
-    b.send({ type: 'peek', room });
-    expect(b.last('info')).toMatchObject({ host: '민수', target });
+    vi.advanceTimersByTime(300);
+    expect(b.last('rooms').rooms).toMatchObject([{ room, host: '민수', target, count: 1 }]);
     b.send({ type: 'join', room, target: 3, height: 160 });
     return { a, b, room };
   }
-  /** 방에 들어온 연결을 끊었다가 코드로 다시 잇는다 */
-  const back = (c: ReturnType<typeof client>) => { const n = client(hub); n.send({ type: 'hello', code: c.code, v: VERSION }); return n; };
+  /** 방에 들어온 연결을 끊었다가 토큰으로 다시 잇는다 */
+  const back = (c: ReturnType<typeof client>) => { const n = client(hub); n.send({ type: 'hello', token: c.token, v: VERSION }); return n; };
 
   it('상대가 들어오면 시작하고 목표는 각자 정한 값이다', () => {
     const { a, b } = game();
@@ -192,7 +202,7 @@ describe('온라인 경기', () => {
   });
   it('방장이 끊긴 사이에 상대가 들어와도 한도가 지나면 끝난다', () => {
     const a = client(hub), b = client(hub);
-    a.send({ type: 'register', nick: '민수', v: VERSION }); b.send({ type: 'register', nick: '영희', v: VERSION });
+    a.send({ type: 'login', nick: '민수', password: PW, v: VERSION }); b.send({ type: 'login', nick: '영희', password: PW, v: VERSION });
     a.send({ type: 'create', options: OPTIONS, target: 5, height: 170 });
     a.drop();
     b.send({ type: 'join', room: a.state().room, target: 5, height: 170 });
@@ -226,7 +236,7 @@ describe('온라인 경기', () => {
     b.send({ type: 'rematch' });
     expect(b.state()).toMatchObject({ phase: 'aim', you: 0, match: { players: [{ name: '영희', target: 3, score: 0 }, {}] } });
   });
-  it('같은 코드로 다른 창에서 들어오면 옛 창을 닫고 경기는 이어진다', () => {
+  it('같은 토큰으로 다른 창에서 들어오면 옛 창을 닫고 경기는 이어진다', () => {
     const { a, b } = game(), again = back(a);
     expect(a.closed).toEqual([CLOSE_REPLACED]);
     expect(again.state().you).toBe(0);
@@ -327,18 +337,118 @@ describe('온라인 경기', () => {
   });
   it('찬 방과 없는 방에는 들어갈 수 없다', () => {
     const { room } = game(), c = client(hub);
-    c.send({ type: 'register', nick: '철수', v: VERSION });
+    c.send({ type: 'login', nick: '철수', password: PW, v: VERSION });
     c.send({ type: 'join', room, target: 5, height: 170 });
     expect(c.last('denied').reason).toBe('room');
-    c.send({ type: 'peek', room: 'NOPE' });
-    expect(c.last('gone').room).toBe('NOPE');
+    c.send({ type: 'join', room: 'NOPE', target: 5, height: 170 });
+    expect(c.got.filter(m => m.type === 'denied')).toHaveLength(2);
   });
-  it('로그인하지 않으면 방을 만들 수 없고, 코드를 계속 틀리면 막는다', () => {
-    const c = client(hub, '9');
+  it('로그인하지 않으면 방을 만들 수도, 목록을 볼 수도 없다', () => {
+    const c = client(hub, '9'), a = client(hub);
     c.send({ type: 'create', options: OPTIONS, target: 5, height: 170 });
-    expect(c.got).toEqual([]);
-    for (let i = 0; i < 11; i++) c.send({ type: 'hello', code: `WRONG${i}`, v: VERSION });
-    expect(c.last('denied').reason).toBe('busy');
+    a.send({ type: 'login', nick: '민수', password: PW, v: VERSION });
+    a.send({ type: 'create', options: OPTIONS, target: 5, height: 170 });
+    vi.advanceTimersByTime(1000);
+    c.send({ type: 'hello', token: 'WRONG', v: VERSION });
+    expect(c.got.map(m => m.type)).toEqual(['denied']);
+    expect(c.last('denied').reason).toBe('token');
+  });
+  it('없는 닉네임이면 새로 만들고, 있으면 비밀번호를 확인한다', () => {
+    const a = client(hub), b = client(hub), c = client(hub);
+    a.send({ type: 'login', nick: ' 민수 ', password: PW, v: VERSION });
+    expect(a.last('welcome')).toMatchObject({ nick: '민수', made: true });
+    b.send({ type: 'login', nick: '민수', password: 'wrong', v: VERSION });
+    expect(b.last('denied').reason).toBe('password');
+    b.send({ type: 'login', nick: '민수', password: PW, v: VERSION });
+    expect(b.last('welcome')).toMatchObject({ nick: '민수', made: false });
+    expect(a.closed).toEqual([CLOSE_REPLACED]);
+    expect(b.token).not.toBe(a.token);
+    c.send({ type: 'login', nick: 'Admin', password: PW, v: VERSION });
+    expect(c.last('denied')).toMatchObject({ reason: 'nick', message: '쓸 수 없는 닉네임입니다.' });
+    for (const password of ['abc', 'a'.repeat(41), 1234, undefined]) expect(parseClient(JSON.stringify({ type: 'login', nick: '민수', password, v: VERSION }))).toBeNull();
+  });
+  it('비밀번호를 계속 틀리면 주소와 닉네임마다 막고, 토큰으로는 들어올 수 있다', () => {
+    const wrong = (ip: string, times: number) => { const c = client(hub, ip); for (let i = 0; i < times; i++) c.send({ type: 'login', nick: '민수', password: 'wrong', v: VERSION }); return c; };
+    const a = client(hub);
+    a.send({ type: 'login', nick: '민수', password: PW, v: VERSION });
+    const first = wrong('7', 10);
+    expect(first.last('denied').reason).toBe('password');
+    first.send({ type: 'login', nick: '민수', password: PW, v: VERSION });
+    expect(first.last('denied').reason).toBe('busy');
+    vi.advanceTimersByTime(60_000);
+    const again = client(hub, '7');
+    again.send({ type: 'login', nick: '민수', password: PW, v: VERSION });
+    expect(again.last('welcome').nick).toBe('민수');
+    wrong('8', 10); // 닉네임으로는 모두 스무 번
+    const other = client(hub, '9');
+    other.send({ type: 'login', nick: '민수', password: PW, v: VERSION });
+    expect(other.last('denied').message).toContain('10분 뒤');
+    other.send({ type: 'login', nick: '영희', password: PW, v: VERSION });
+    expect(other.last('welcome').nick).toBe('영희');
+    expect(back(a).last('welcome').nick).toBe('민수');
+  });
+  it('비밀번호를 바꾸면 전에 접속한 기기는 다시 들어와야 하고, 로그아웃하면 그 토큰을 버린다', () => {
+    const old = client(hub), now = client(hub);
+    for (const c of [old, now]) c.send({ type: 'login', nick: '민수', password: PW, v: VERSION });
+    now.send({ type: 'password', password: '새비밀번호' });
+    expect(now.last('password')).toBeTruthy();
+    expect(back(old).last('denied').reason).toBe('token');
+    const same = back(now);
+    expect(same.last('welcome')).toMatchObject({ nick: '민수', token: null });
+    same.send({ type: 'logout' });
+    same.send({ type: 'create', options: OPTIONS, target: 5, height: 170 });
+    expect(same.last('state')).toBeUndefined();
+    expect(back(now).last('denied').reason).toBe('token');
+    same.send({ type: 'login', nick: '민수', password: '새비밀번호', v: VERSION });
+    expect(same.last('welcome').made).toBe(false);
+  });
+
+  describe('방 목록', () => {
+    const enter = (nick: string) => { const c = client(hub); c.send({ type: 'login', nick, password: PW, v: VERSION }); return c; };
+    const hosts = (c: ReturnType<typeof client>) => c.last('rooms').rooms.map(r => `${r.host} ${r.count}/${r.options.size}`);
+    const lists = (c: ReturnType<typeof client>) => c.got.filter(m => m.type === 'rooms').length;
+    const create = (c: ReturnType<typeof client>, options: object = OPTIONS) => { c.send({ type: 'create', options, target: 5, height: 170 }); return c.state().room; };
+    const join = (c: ReturnType<typeof client>, room: string) => c.send({ type: 'join', room, target: 5, height: 170 });
+
+    it('접속하면 바로 보이고, 가까운 변화는 모아 한 번에 알린다. 방에 있는 사람에게는 보내지 않는다', () => {
+      const [a, b, c] = ['민수', '영희', '철수'].map(enter);
+      expect(c.last('rooms').rooms).toEqual([]);
+      create(a); create(b, { ...OPTIONS, size: 4 });
+      expect(lists(c)).toBe(1);
+      vi.advanceTimersByTime(300);
+      expect([lists(c), hosts(c)]).toEqual([2, ['영희 1/4', '민수 1/2']]);
+      expect(hosts(enter('지우'))).toEqual(['영희 1/4', '민수 1/2']);
+      expect([lists(a), lists(b)]).toEqual([1, 1]);
+      vi.advanceTimersByTime(10_000);
+      expect(lists(c)).toBe(2); // 바뀐 것이 없으면 보내지 않는다
+    });
+    it('사람이 모이면 수가 바뀌고, 시작하면 사라지며, 나온 사람에게는 바로 보인다', () => {
+      const [a, b, c, d] = ['민수', '영희', '철수', '지우'].map(enter), room = create(a, { ...OPTIONS, size: 3 });
+      join(b, room);
+      vi.advanceTimersByTime(300);
+      expect(hosts(d)).toEqual(['민수 2/3']);
+      a.send({ type: 'leave' }); // 다음 사람이 방장이 된다
+      expect(hosts(a)).toEqual(['영희 1/3']);
+      vi.advanceTimersByTime(300);
+      expect(hosts(d)).toEqual(['영희 1/3']);
+      join(c, room); join(d, room);
+      vi.advanceTimersByTime(300);
+      expect(hosts(a)).toEqual([]);
+    });
+    it('기다리던 사람이 모두 끊기면 숨기고, 돌아오면 다시 보인다', () => {
+      const [a, b] = ['민수', '영희'].map(enter);
+      create(a);
+      vi.advanceTimersByTime(300);
+      a.drop();
+      vi.advanceTimersByTime(300);
+      expect(hosts(b)).toEqual([]);
+      const again = back(a);
+      vi.advanceTimersByTime(300);
+      expect(hosts(b)).toEqual(['민수 1/2']);
+      again.send({ type: 'leave' });
+      vi.advanceTimersByTime(300);
+      expect([hosts(b), hosts(again)]).toEqual([[], []]);
+    });
   });
   it('자세는 상대에게만 전하고, 너무 많이 보내면 끊는다', () => {
     const { a, b } = game();
@@ -350,7 +460,7 @@ describe('온라인 경기', () => {
   });
   it('채팅은 같은 방에만 전하고, 5초에 다섯 번까지 받고, 최근 30개를 다시 들어온 사람에게 보여 준다', () => {
     const c = client(hub);
-    c.send({ type: 'register', nick: '철수', v: VERSION });
+    c.send({ type: 'login', nick: '철수', password: PW, v: VERSION });
     c.send({ type: 'chat', text: '방 밖' }); // 방에 없으면 버린다
     const { a, b } = game();
     a.send({ type: 'chat', text: ' 잘 부탁해요 ' });
@@ -368,7 +478,7 @@ describe('온라인 경기', () => {
   });
   it('기다리면서 한 말을 나중에 들어온 사람도 본다', () => {
     const a = client(hub), b = client(hub);
-    a.send({ type: 'register', nick: '민수', v: VERSION }); b.send({ type: 'register', nick: '영희', v: VERSION });
+    a.send({ type: 'login', nick: '민수', password: PW, v: VERSION }); b.send({ type: 'login', nick: '영희', password: PW, v: VERSION });
     a.send({ type: 'create', options: OPTIONS, target: 5, height: 170 });
     expect(a.last('chats')).toBeUndefined();
     a.send({ type: 'chat', text: '기다리는 중' });
@@ -377,11 +487,11 @@ describe('온라인 경기', () => {
   });
   it('닉네임은 방 밖에서 한 시간에 다섯 번까지 바꾼다', () => {
     const a = client(hub, '8'), b = client(hub, '9');
-    a.send({ type: 'register', nick: '민수', v: VERSION }); b.send({ type: 'register', nick: '영희', v: VERSION });
+    a.send({ type: 'login', nick: '민수', password: PW, v: VERSION }); b.send({ type: 'login', nick: '영희', password: PW, v: VERSION });
     for (const nick of ['영희', 'admin', 'x']) { a.send({ type: 'rename', nick }); expect(a.last('denied').reason).toBe('nick'); }
     expect(a.last('welcome').nick).toBe('민수');
     a.send({ type: 'rename', nick: '철수' });
-    expect(a.last('welcome')).toMatchObject({ nick: '철수', code: null });
+    expect(a.last('welcome')).toMatchObject({ nick: '철수', token: null });
     a.send({ type: 'create', options: OPTIONS, target: 5, height: 170 });
     expect(a.state().seats[0].nick).toBe('철수');
     a.send({ type: 'rename', nick: '지우' });
@@ -390,33 +500,23 @@ describe('온라인 경기', () => {
     for (let i = 0; i < 5; i++) a.send({ type: 'rename', nick: `철수${i}` });
     expect([a.last('denied').reason, a.last('welcome').nick]).toEqual(['busy', '철수3']);
   });
-  it('의견은 누구나 보낼 수 있고 주인만 보고 지운다', () => {
-    const db = new NodeDb(':memory:'), code = 'AAAA-1111', hub = new Hub(new Players(db), new Records(db), new Feedback(db), hashCode(code));
-    const guest = client(hub, '5'), owner = client(hub, '6'), other = client(hub, '7');
+  it('의견은 접속하지 않아도 보낼 수 있고, 한 주소에서 한 시간에 다섯 개까지 받는다', async () => {
+    const db = new NodeDb(':memory:'), notes: Note[] = [], hub = new Hub(new Players(db), new Records(db), new Feedback(db, async n => { notes.push(n); return true; }));
+    const guest = client(hub, '5'), other = client(hub, '7');
     guest.send({ type: 'feedback', text: '  큐가\n\n\n\n짧아요\u0007 ', touch: true });
     expect(guest.last('thanks')).toBeTruthy();
-    owner.send({ type: 'register', nick: 'Admin', v: VERSION });
-    expect(owner.last('denied').message).toBe('쓸 수 없는 닉네임입니다.');
-    owner.send({ type: 'hello', code, v: VERSION });
-    expect(owner.last('welcome').nick).toBe('Admin');
-    owner.send({ type: 'reissue' }); owner.send({ type: 'rename', nick: '아무개' });
-    expect(owner.last('welcome')).toMatchObject({ nick: 'Admin', code: null });
-    other.send({ type: 'register', nick: '민수', v: VERSION });
-    expect([owner.last('welcome').owner, other.last('welcome').owner]).toEqual([true, false]);
+    other.send({ type: 'login', nick: '민수', password: PW, v: VERSION });
     other.send({ type: 'feedback', text: '재미있어요', touch: false });
-    for (const c of [guest, other]) { c.send({ type: 'inbox' }); c.send({ type: 'discard', id: 1 }); expect(c.last('inbox')).toBeUndefined(); }
-    owner.send({ type: 'inbox' });
-    expect(owner.last('inbox').notes).toMatchObject([{ text: '재미있어요', nick: '민수', touch: false }, { text: '큐가\n\n짧아요', nick: null, touch: true }]);
-    owner.send({ type: 'discard', id: 1 });
-    expect(owner.last('inbox').notes).toHaveLength(1);
     for (let i = 0; i < 6; i++) guest.send({ type: 'feedback', text: `${i}`, touch: true });
     expect(guest.last('denied').reason).toBe('feedback');
-    owner.send({ type: 'inbox' });
-    expect(owner.last('inbox').notes).toHaveLength(5);
+    await vi.waitFor(() => expect(notes).toHaveLength(6));
+    expect(notes.slice(0, 2)).toMatchObject([{ text: '큐가\n\n짧아요', nick: null, touch: true }, { text: '재미있어요', nick: '민수', touch: false }]);
+    expect(JSON.stringify(notes)).not.toMatch(/ip|"5"/);
+    hub.close();
   });
 
   it('점검을 알리면 하던 경기는 이어 가고 새 경기는 막으며, 서버가 바뀌지 않으면 다시 연다', () => {
-    const [a, b, c] = ['민수', '영희', '철수'].map((nick, i) => { const p = client(hub, String(i)); p.send({ type: 'register', nick, v: VERSION }); return p; });
+    const [a, b, c] = ['민수', '영희', '철수'].map((nick, i) => { const p = client(hub, String(i)); p.send({ type: 'login', nick, password: PW, v: VERSION }); return p; });
     a.send({ type: 'create', options: OPTIONS, target: 10, height: 170 });
     expect(hub.prepare()).toBe(0);
     b.send({ type: 'join', room: a.state().room, target: 10, height: 170 });
@@ -439,7 +539,7 @@ describe('온라인 경기', () => {
     type Client = ReturnType<typeof client>;
     const NICKS = ['민수', '영희', '철수', '지우'];
     function party(size: number, team = false, join = size) {
-      const all = NICKS.slice(0, join).map(nick => { const c = client(hub); c.send({ type: 'register', nick, v: VERSION }); return c; });
+      const all = NICKS.slice(0, join).map(nick => { const c = client(hub); c.send({ type: 'login', nick, password: PW, v: VERSION }); return c; });
       all[0].send({ type: 'create', options: { ...OPTIONS, size, team }, target: 3, height: 170 });
       for (const c of all.slice(1)) c.send({ type: 'join', room: all[0].state().room, target: 3, height: 170 });
       return all;
@@ -566,8 +666,11 @@ describe('온라인 경기', () => {
     it('인원과 팀이 맞지 않는 방은 만들 수 없고, 옛 화면에는 새로고침하라고 알린다', () => {
       for (const bad of [{ size: 1 }, { size: 5 }, { size: 3, team: true }, { size: 2.5 }]) expect(parseClient(JSON.stringify({ type: 'create', options: { ...OPTIONS, ...bad }, target: 3, height: 170 })), JSON.stringify(bad)).toBeNull();
       const old = client(hub);
-      old.send({ type: 'register', nick: '옛화면' });
-      expect(old.last('denied').message).toContain('새로고침');
+      for (const m of [{ type: 'register', nick: '옛화면', v: 2 }, { type: 'hello', code: 'AAAA-1111', v: 2 }]) {
+        old.got.length = 0;
+        old.send(m);
+        expect(old.last('denied').message).toContain('새로고침');
+      }
       expect(old.last('welcome')).toBeUndefined();
     });
   });
@@ -595,6 +698,56 @@ describe('온라인 경기', () => {
   });
 });
 
+describe('의견을 이슈로', () => {
+  const left = (db: NodeDb) => db.all<{ text: string }>('SELECT text FROM feedback ORDER BY id').map(n => n.text).join();
+  const quiet = () => vi.spyOn(console, 'error').mockImplementation(() => {});
+  /** 정한 응답 코드를 차례로 돌려주는 가짜 GitHub. 다 쓰면 201 */
+  const github = (...codes: number[]) => {
+    const sent: { url: string; headers: Record<string, string>; body: { title: string; body: string } }[] = [];
+    const send = (async (url: string, init: RequestInit) => { sent.push({ url, headers: init.headers as Record<string, string>, body: JSON.parse(String(init.body)) }); return new Response('{}', { status: codes.shift() ?? 201 }); }) as typeof fetch;
+    return { sent, post: toGitHub('token', '나/의견', send) };
+  };
+  afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
+
+  it('올라간 의견은 지우고, 켜기 전에 쌓인 것도 순서대로 올린다', async () => {
+    const db = new NodeDb(':memory:'), { sent, post } = github();
+    await new Feedback(db).add('먼저', null, true);
+    expect(left(db)).toBe('먼저'); // 토큰이 없으면 쌓아 둔다
+    await new Feedback(db, post).add('나중', '민수', false);
+    await vi.waitFor(() => expect(left(db)).toBe(''));
+    expect(sent.map(s => s.body.title)).toEqual(['먼저', '나중']);
+    expect(sent[0]).toMatchObject({ url: 'https://api.github.com/repos/나/의견/issues', headers: { authorization: 'Bearer token' } });
+  });
+  it('실패하면 남겨 두었다가 10분 뒤에 다시 올리고, 한 의견만 거절되면 나머지는 올린다', async () => {
+    vi.useFakeTimers();
+    quiet();
+    const db = new NodeDb(':memory:'), { sent, post } = github(401, 422), f = new Feedback(db, post);
+    await f.add('하나', null, true);
+    db.run("INSERT INTO feedback (text, nick, touch, at) VALUES ('둘', NULL, 0, 0)");
+    f.retry();
+    expect([sent.length, left(db)]).toEqual([1, '하나,둘']);
+    vi.advanceTimersByTime(RETRY);
+    f.retry();
+    await vi.waitFor(() => expect(left(db)).toBe('하나'));
+    expect(sent).toHaveLength(3);
+  });
+  it('하루에 정한 수까지만 올리고 나머지는 남긴다', async () => {
+    const db = new NodeDb(':memory:'), { sent, post } = github();
+    for (let i = 0; i < PER_DAY + 2; i++) db.run("INSERT INTO feedback (text, nick, touch, at) VALUES (?, NULL, 0, 0)", String(i));
+    new Feedback(db, post);
+    await vi.waitFor(() => expect(sent).toHaveLength(PER_DAY));
+    await new Promise(ok => setTimeout(ok, 20));
+    expect(left(db)).toBe(`${PER_DAY},${PER_DAY + 1}`);
+  });
+  it('본문을 코드로 감싸 @이름과 서식이 살아나지 않게 한다', () => {
+    const { title, body } = toIssue({ text: `@someone ${'가'.repeat(40)}\n\`\`\`\n![](x)`, nick: null, touch: true, at: Date.UTC(2026, 11, 30, 3) });
+    expect(title).toBe(`@someone ${'가'.repeat(31)}…`);
+    expect(body.startsWith('\`\`\`\`text\n@someone')).toBe(true);
+    expect(body).toContain('\n\`\`\`\`\n\n- 닉네임: 없음\n- 기기: 휴대폰\n- 보낸 때: 2026. 12. 30.');
+    expect([toGitHub(undefined, 'a/b'), toGitHub('', 'a/b'), toGitHub('t', undefined)]).toEqual([null, null, null]);
+  });
+});
+
 it('Cloudflare의 보안 헤더가 Node 서버와 같다', () => {
   const file = readFileSync('public/_headers', 'utf8').toLowerCase();
   for (const [name, value] of Object.entries(HEADERS)) expect(file).toContain(`  ${name}: ${value}`.toLowerCase());
@@ -606,7 +759,7 @@ it('실제 서버에 접속해 닉네임을 만들고, 다른 사이트의 접�
   try {
     const ws = new WebSocket(url);
     await new Promise((ok, fail) => { ws.once('open', ok); ws.once('error', fail); });
-    ws.send(JSON.stringify({ type: 'register', nick: '민수', v: VERSION }));
+    ws.send(JSON.stringify({ type: 'login', nick: '민수', password: PW, v: VERSION }));
     const [data] = await new Promise<[Buffer]>(ok => ws.once('message', (...a) => ok(a as unknown as [Buffer])));
     expect(JSON.parse(String(data))).toMatchObject({ type: 'welcome', nick: '민수' });
     const other = new WebSocket(url, { origin: 'https://evil.example' });

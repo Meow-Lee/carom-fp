@@ -6,6 +6,9 @@ import type { Page } from './browser.ts';
 
 export const wait = (ms: number) => new Promise(ok => setTimeout(ok, ms));
 
+/** 검사가 만드는 닉네임의 비밀번호 */
+export const PASSWORD = 'check1234';
+
 /** 통과와 실패를 적어 두었다가 끝낸다. 정한 시간 안에 끝나지 않으면 중단한다. */
 export function checklist(seconds: number) {
   let failed = false;
@@ -28,9 +31,30 @@ export function user({ send, run }: Page, shots?: string) {
       await send('Input.insertText', { text: value });
     },
     press: async (label: string) => {
-      const [x, y] = await until(() => run(`{ const b = [...document.querySelectorAll('button')].find(b => b.textContent === ${JSON.stringify(label)}); if (b) { b.scrollIntoView({ block: 'center' }); const r = b.getBoundingClientRect(); [r.x + 20, r.y + 10] } }`));
+      const [x, y] = await until(() => run(`{ const b = [...document.querySelectorAll('button')].find(b => [b.textContent, b.ariaLabel].includes(${JSON.stringify(label)})); if (b) { b.scrollIntoView({ block: 'center' }); const r = b.getBoundingClientRect(); [r.x + 20, r.y + 10] } }`));
       await mouse('mousePressed', x, y, true);
       await mouse('mouseReleased', x, y, true);
+    },
+    /** 온라인 화면에서 닉네임으로 들어간다. 없으면 새로 만들어진다 */
+    login: async (nick: string, password = PASSWORD) => {
+      await u.fill('nick', nick); await u.fill('password', password);
+      await u.press('접속하기');
+      await u.sees(`${nick} 님으로 접속했습니다`);
+    },
+    /** 방을 만들어 목록에 올린다. pick에서 옵션을 고른다 */
+    host: async (pick?: () => Promise<unknown>) => {
+      await u.press('새 방 만들기');
+      await u.sees('샷 제한 시간');
+      await pick?.();
+      await u.press('방 만들기');
+      await u.sees('방 목록에 올렸습니다');
+    },
+    /** 방 목록에서 그 사람의 방을 골라 들어간다. ready는 참가를 누르기 직전에 할 일 */
+    join: async (host: string, ready?: () => Promise<unknown>) => {
+      await u.press(`${host} 님의 방에 참가`);
+      await u.sees(`${host} 님의 방 (`);
+      await ready?.();
+      await u.press('대결 참가');
     },
     hold: async (code: string, ms = 30) => {
       await send('Input.dispatchKeyEvent', { type: 'keyDown', code, key: code });

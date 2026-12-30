@@ -2,17 +2,15 @@ import { CHAT, cleanChat, maySpeak } from '../../shared/chat.ts';
 import type { ChatLine } from '../../shared/chat.ts';
 import { CLOSE_REPLACED, VERSION } from '../../shared/protocol.ts';
 import { cleanFeedback } from '../../shared/feedback.ts';
-import type { Note } from '../../shared/feedback.ts';
 import { TOUCH } from './touch.ts';
 import type { Condition } from '../../shared/condition.ts';
 import type { Profile, Ranking, Versus } from '../../shared/records.ts';
-import type { AvatarPose, ClientMsg, RoomOptions, RoomState, ServerMsg, ShotResult } from '../../shared/protocol.ts';
+import type { AvatarPose, ClientMsg, RoomInfo, RoomState, ServerMsg, ShotResult } from '../../shared/protocol.ts';
 
-const CODE_KEY = 'carom.code';
+/** 비밀번호 대신 이 브라우저에만 두는 접속 토큰 */
+const TOKEN_KEY = 'carom.token';
 /** 화면과 서버를 다른 곳에 올릴 때만 빌드하면서 정한다. 예: https://carom-fp.이름.workers.dev */
 const SERVER = new URL('/ws', import.meta.env.VITE_SERVER || location.origin).href.replace(/^http/, 'ws');
-
-export interface Invite { room: string; host: string; options: RoomOptions; target: number; count: number }
 
 /** at: 받은 때(performance.now 기준). 접속하기 전의 말이면 null */
 export interface Said extends ChatLine { id: number; at: number | null }
@@ -21,14 +19,15 @@ export interface NetView {
   /** off: 온라인을 쓰지 않음. replaced: 다른 창에서 접속해 여기서는 멈춤 */
   status: 'off' | 'connecting' | 'open' | 'retry' | 'replaced';
   nick: string | null;
-  /** 저장된 코드로 자동 접속하는 중 */
+  /** 접속하는 중 */
   signingIn: boolean;
-  /** 방금 발급받아 사용자에게 보여 줘야 하는 복구 코드 */
-  newCode: string | null;
   error: string;
-  invite: Invite | null;
-  /** 서버가 알려 준 바깥 주소 */
-  origin: string | null;
+  /** 접속 설정에서 한 일의 결과 */
+  notice: string;
+  /** 사람을 기다리는 방. 아직 받지 못했으면 null */
+  rooms: RoomInfo[] | null;
+  /** 목록에서 골라 참가하려는 방 */
+  picked: RoomInfo | null;
   room: RoomState | null;
   /** 이 방의 최근 채팅 */
   chat: Said[];
@@ -42,8 +41,6 @@ export interface NetView {
   ranking: Ranking | null;
   /** 내가 보낸 의견의 상태 */
   note: 'sending' | 'sent' | { error: string } | null;
-  owner: boolean;
-  inbox: Note[] | null;
 }
 
 export interface NetHandlers {
@@ -58,11 +55,11 @@ export interface NetHandlers {
   chat(line: ChatLine): void;
 }
 
-/** 서버와의 연결. 끊기면 저장된 복구 코드로 스스로 다시 들어간다. */
+/** 서버와의 연결. 끊기면 저장된 토큰으로 스스로 다시 들어간다. */
 export class Net {
   handlers: NetHandlers | null = null;
   private ws: WebSocket | null = null;
-  private view: NetView = { status: 'off', nick: null, signingIn: false, newCode: null, error: '', invite: null, origin: null, room: null, chat: [], maintenance: false, closed: false, profile: null, versus: null, ranking: null, note: null, owner: false, inbox: null };
+  private view: NetView = { status: 'off', nick: null, signingIn: false, error: '', notice: '', rooms: null, picked: null, room: null, chat: [], maintenance: false, closed: false, profile: null, versus: null, ranking: null, note: null };
   private listeners = new Set<() => void>();
   private spoken: number[] = [];
   private count = 0;
@@ -70,12 +67,17 @@ export class Net {
   /** 연결되면 보낼 의견. 의견 때문에만 연결했으면 보낸 뒤 끊는다 */
   private pending: { text: string; hangUp: boolean; sentOn?: WebSocket | null } | null = null;
   private timer = 0;
-  /** 초대 링크로 들어왔을 때의 방 번호 */
-  private wanted = new URLSearchParams(location.search).get('room');
+  private token: string | null = null;
+
+  constructor() {
+    try {
+      this.token = localStorage.getItem(TOKEN_KEY);
+      localStorage.removeItem('carom.code'); // 비밀번호가 생기기 전에 쓰던 복구 코드
+    } catch { /* 저장이 막혀 있으면 열 때마다 비밀번호를 넣는다 */ }
+  }
 
   subscribe = (f: () => void) => { this.listeners.add(f); return () => { this.listeners.delete(f); }; };
   getView = () => this.view;
-  get invited(): boolean { return this.wanted !== null; }
 
   private set(patch: Partial<NetView>): void {
     this.view = { ...this.view, ...patch };
@@ -89,11 +91,9 @@ export class Net {
     const ws = this.ws = new WebSocket(SERVER);
     ws.onopen = () => {
       this.tries = 0;
-      const code = this.savedCode();
-      this.set({ status: 'open', error: '', maintenance: false, signingIn: code !== null });
-      if (code) this.send({ type: 'hello', code, v: VERSION });
-      if (this.wanted) this.send({ type: 'peek', room: this.wanted });
-      if (!code) this.flush();
+      const { token } = this;
+      this.set({ status: 'open', error: '', maintenance: false, signingIn: token !== null });
+      if (token) this.send({ type: 'hello', token, v: VERSION }); else this.flush();
     };
     ws.onmessage = e => this.receive(JSON.parse(String(e.data)) as ServerMsg);
     ws.onclose = e => {
@@ -121,10 +121,23 @@ export class Net {
     return true;
   }
 
-  register(nick: string): void { this.set({ error: '' }); this.send({ type: 'register', nick, v: VERSION }); }
-  rename(nick: string): void { this.set({ error: '' }); this.send({ type: 'rename', nick }); }
-  signIn(code: string): void { this.set({ error: '', signingIn: true }); this.typed = code; this.send({ type: 'hello', code, v: VERSION }); }
-  private typed: string | null = null;
+  login(nick: string, password: string): void { this.set({ error: '', notice: '', signingIn: true }); this.send({ type: 'login', nick, password, v: VERSION }); }
+  rename(nick: string): void { this.set({ error: '', notice: '' }); this.send({ type: 'rename', nick }); }
+  setPassword(password: string): void { this.set({ error: '', notice: '' }); this.send({ type: 'password', password }); }
+
+  logout(): void {
+    this.send({ type: 'logout' });
+    this.keep(null);
+    this.set({ nick: null, error: '', notice: '', rooms: null, picked: null, profile: null, versus: null, ranking: null });
+  }
+
+  private keep(token: string | null): void {
+    this.token = token;
+    try { if (token) localStorage.setItem(TOKEN_KEY, token); else localStorage.removeItem(TOKEN_KEY); } catch { /* 이 창을 닫을 때까지만 기억한다 */ }
+  }
+
+  /** 참가할 방을 고른다. null이면 목록으로 돌아간다. */
+  pick(room: RoomInfo | null): void { this.set({ picked: room, error: '', notice: '' }); }
 
   /** 채팅을 보낸다. 보내지 못했으면 그 까닭을 돌려준다. */
   say(raw: string): string | null {
@@ -170,44 +183,32 @@ export class Net {
 
   leave(): void {
     this.send({ type: 'leave' });
-    this.forgetInvite();
     this.set({ room: null, chat: [], closed: false, error: '' });
     this.handlers?.state(null);
   }
 
-  forgetInvite(): void {
-    this.wanted = null;
-    if (location.search) history.replaceState(null, '', location.pathname);
-    this.set({ invite: null, error: '' });
-  }
-
-  codeSeen(): void { this.set({ newCode: null }); }
-
-  private savedCode(): string | null { try { return localStorage.getItem(CODE_KEY); } catch { return null; } }
-  private saveCode(code: string): void { try { localStorage.setItem(CODE_KEY, code); } catch { /* 저장이 막혀 있으면 화면에 보여 준 코드를 직접 적어 둬야 한다 */ } }
-
   private receive(m: ServerMsg): void {
     switch (m.type) {
       case 'welcome':
-        if (m.code) this.saveCode(m.code); else if (this.typed) this.saveCode(this.typed);
-        this.typed = null;
-        this.set({ nick: m.nick, origin: m.origin, owner: m.owner, signingIn: false, error: '', newCode: m.code ?? this.view.newCode });
+        if (m.token) this.keep(m.token);
+        this.set({
+          signingIn: false, error: '', nick: m.nick,
+          notice: m.made ? `${m.nick} 닉네임을 새로 만들었습니다.` : this.view.nick && this.view.nick !== m.nick ? '닉네임을 바꿨습니다.' : this.view.notice,
+        });
         return this.flush();
       case 'denied':
         if (m.reason === 'feedback') return this.noted({ error: m.message });
-        this.typed = null;
-        this.set({ error: m.message, signingIn: false });
+        if (m.reason === 'token') { this.keep(null); this.set({ nick: null }); }
+        this.set({ error: m.message, signingIn: false, picked: m.reason === 'room' ? null : this.view.picked });
         return this.flush();
+      case 'password': return this.set({ notice: '비밀번호를 바꿨습니다. 다른 기기에서는 새 비밀번호로 다시 들어와야 합니다.' });
       case 'thanks': return this.noted('sent');
-      case 'inbox': return this.set({ inbox: m.notes });
-      case 'info': return this.set({ invite: m });
-      case 'gone':
-        // 이미 내가 들어가 있는 방이면 없는 방으로 보이는 것이 정상이다
-        if (this.view.room?.room !== m.room.toUpperCase()) { this.forgetInvite(); this.set({ error: '이미 시작했거나 없어진 방입니다.' }); }
-        return;
+      case 'rooms': {
+        const { picked } = this.view, same = picked && m.rooms.find(r => r.room === picked.room);
+        return this.set({ rooms: m.rooms, picked: same ?? null, ...(picked && !same ? { error: '그 방은 이미 시작했거나 없어졌습니다.' } : {}) });
+      }
       case 'state':
-        if (this.wanted) this.forgetInvite();
-        this.set({ room: m.state, closed: false, chat: this.view.room?.room === m.state.room ? this.view.chat : [] });
+        this.set({ room: m.state, picked: null, notice: '', error: this.view.room ? this.view.error : '', closed: false, chat: this.view.room?.room === m.state.room ? this.view.chat : [] });
         return this.handlers?.state(m.state);
       case 'shot':
         if (this.view.room) this.set({ room: { ...this.view.room, match: m.result.match, phase: 'rolling' } });

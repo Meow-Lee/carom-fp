@@ -74,7 +74,7 @@ export function FullScreen({ game }: { game: Game }) {
   return (
     <details>
       <summary>전체 화면으로 하려면</summary>
-      <p className="plain">이 브라우저에서는 버튼으로 켤 수 없습니다. 아이폰은 Safari의 <b>공유</b> 버튼에서 <b>홈 화면에 추가</b>를 고른 뒤, 새로 생긴 아이콘으로 여세요. 쓰던 닉네임은 복구 코드로 이어서 쓸 수 있습니다.</p>
+      <p className="plain">이 브라우저에서는 버튼으로 켤 수 없습니다. 아이폰은 Safari의 <b>공유</b> 버튼에서 <b>홈 화면에 추가</b>를 고른 뒤, 새로 생긴 아이콘으로 여세요. 쓰던 닉네임은 같은 비밀번호로 이어서 쓸 수 있습니다.</p>
       <p className="plain">카카오톡 같은 앱 안에서 열었다면 Chrome이나 Safari로 다시 여세요.</p>
     </details>
   );

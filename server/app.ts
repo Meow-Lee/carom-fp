@@ -10,6 +10,7 @@ import { WebSocketServer } from 'ws';
 import { keepBackups } from './backup.ts';
 import { NodeDb } from './db-node.ts';
 import { Feedback } from './feedback.ts';
+import type { Post } from './feedback.ts';
 import { Hub } from './hub.ts';
 import { Players } from './players.ts';
 import { Records } from './records.ts';
@@ -31,15 +32,10 @@ export interface AppOptions {
   backups?: string;
   /** 앞단 서버가 접속자의 주소를 적어 주는 헤더. 앞단이 없을 때 쓰면 주소를 속일 수 있다. */
   ipHeader?: string;
-  /** 주인 코드의 해시. scripts/owner-code.ts로 만든다 */
-  ownerHash?: string;
+  /** 의견을 만든 사람에게 전하는 방법. 없으면 DB에 쌓아 둔다. */
+  post?: Post | null;
 }
-export interface App {
-  url: string;
-  /** 초대 링크에 쓸 바깥 주소. 정하지 않으면 브라우저가 연 주소를 쓴다. */
-  publicUrl: string | null;
-  close(): Promise<void>;
-}
+export interface App { url: string; close(): Promise<void> }
 
 async function sendFile(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const { pathname } = new URL(req.url ?? '/', 'http://localhost');
@@ -63,7 +59,7 @@ async function sendFile(req: IncomingMessage, res: ServerResponse): Promise<void
 export async function startApp(o: AppOptions): Promise<App> {
   const db = new NodeDb(o.db);
   const stopBackups = o.backups ? keepBackups(db, o.backups) : () => {};
-  const hub = new Hub(new Players(db), new Records(db), new Feedback(db), o.ownerHash);
+  const hub = new Hub(new Players(db), new Records(db), new Feedback(db, o.post));
   let page: (req: IncomingMessage, res: ServerResponse) => unknown = (req, res) => sendFile(req, res).catch(e => { console.error(e); res.destroy(); });
   const http = createServer((req, res) => {
     // 배포한 곳에서 서버가 살아 있는지 확인하는 주소
@@ -97,8 +93,6 @@ export async function startApp(o: AppOptions): Promise<App> {
   await new Promise<void>((ok, fail) => { http.once('error', fail); http.listen(o.port, o.host, ok); });
   return {
     url: `http://localhost:${(http.address() as AddressInfo).port}/`,
-    get publicUrl() { return hub.publicUrl; },
-    set publicUrl(url) { hub.publicUrl = url; },
     async close() {
       stopBackups();
       hub.close();

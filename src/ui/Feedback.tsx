@@ -2,13 +2,10 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { FEEDBACK } from '../../shared/feedback.ts';
 import type { Net } from '../game/net.ts';
 
-const when = new Intl.DateTimeFormat('ko', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
-
-/** 메뉴 아래의 의견 보내기. 주인에게는 받은 의견도 보인다. */
+/** 메뉴 아래의 의견 보내기 */
 export function Feedback({ net }: { net: Net }) {
-  const n = useSyncExternalStore(net.subscribe, net.getView);
+  const { note } = useSyncExternalStore(net.subscribe, net.getView);
   const [open, setOpen] = useState(false), [text, setText] = useState('');
-  const { note } = n;
   useEffect(() => { if (note === 'sent') setText(''); }, [note]);
   return (
     <section className="feedback">
@@ -26,24 +23,6 @@ export function Feedback({ net }: { net: Net }) {
           {note && note !== 'sending' && <p role="alert">{note.error}</p>}
         </form>
       )}
-      {n.owner && <Inbox net={net} notes={n.inbox} />}
     </section>
-  );
-}
-
-function Inbox({ net, notes }: { net: Net; notes: ReturnType<Net['getView']>['inbox'] }) {
-  if (!notes) return <button type="button" className="plain" onClick={() => net.send({ type: 'inbox' })}>받은 의견 보기</button>;
-  return (
-    <div className="inbox">
-      <h2>받은 의견 {notes.length}개</h2>
-      {notes.map(m => (
-        <article key={m.id}>
-          <small>{when.format(m.at)} · {m.nick ?? '닉네임 없음'} · {m.touch ? '휴대폰' : 'PC'}</small>
-          <p>{m.text}</p>
-          <button type="button" className="plain" onClick={() => net.send({ type: 'discard', id: m.id })}>지우기</button>
-        </article>
-      ))}
-      <button type="button" className="plain" onClick={() => net.send({ type: 'inbox' })}>새로 고침</button>
-    </div>
   );
 }

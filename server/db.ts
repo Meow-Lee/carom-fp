@@ -5,18 +5,31 @@ export interface Db {
   all<T>(sql: string, ...values: Value[]): T[];
   get<T>(sql: string, ...values: Value[]): T | undefined;
   run(sql: string, ...values: Value[]): void;
+  /** 값이 없는 문장 여러 개를 차례로 실행한다. */
+  exec(sql: string): void;
   /** 도중에 오류가 나면 모두 되돌린다. */
   transaction<T>(work: () => T): T;
 }
 
-export const SCHEMA = `
+/** 테이블의 모양이 예전 것과 맞지 않게 바뀌면 올리고, prepareDb에 옮기는 방법을 적는다. */
+const DB_VERSION = 2;
+
+const SCHEMA = `
 CREATE TABLE IF NOT EXISTS players (
   id INTEGER PRIMARY KEY,
   nick TEXT NOT NULL,
   nick_key TEXT NOT NULL UNIQUE,
-  code_hash TEXT NOT NULL UNIQUE,
+  password TEXT NOT NULL, -- 비용$salt$해시
   created_at INTEGER NOT NULL
 ) STRICT;
+-- 비밀번호를 다시 묻지 않는 기기
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash TEXT PRIMARY KEY,
+  player_id INTEGER NOT NULL REFERENCES players (id),
+  used_at INTEGER NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS sessions_by_player ON sessions (player_id, used_at);
+-- 만든 사람에게 아직 전하지 못한 의견
 CREATE TABLE IF NOT EXISTS feedback (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   text TEXT NOT NULL,
@@ -88,3 +101,16 @@ CREATE TABLE IF NOT EXISTS ratings (
   PRIMARY KEY (player_id, kind)
 ) STRICT;
 `;
+
+/** 테이블을 만들고, 예전 모양이면 한 번만 새 모양으로 바꾼다. */
+export function prepareDb(db: Db): void {
+  db.exec('CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL) STRICT');
+  const version = db.get<{ value: number }>("SELECT value FROM meta WHERE key = 'version'")?.value ?? 1;
+  if (version >= DB_VERSION) return db.exec(SCHEMA);
+  db.transaction(() => {
+    // 2: 복구 코드를 비밀번호로 바꾸면서 닉네임과 전적을 새로 시작했다. 의견은 남긴다
+    for (const table of ['match_players', 'matches', 'party_players', 'party_matches', 'ratings', 'players']) db.exec(`DROP TABLE IF EXISTS ${table}`);
+    db.exec(SCHEMA);
+    db.run("INSERT INTO meta (key, value) VALUES ('version', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", DB_VERSION);
+  });
+}

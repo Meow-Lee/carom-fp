@@ -10,25 +10,18 @@ const app = await startApp({ port: 0, host: '127.0.0.1', dev: true, db: ':memory
 const { random } = Math;
 await withBrowser('chrome', '1280,900', host => withBrowser('edge', '1280,900', async guest => {
   const a = user(host, shots), b = user(guest, shots);
-  const join = async (p: typeof a, nick: string) => { await p.fill('nick', nick); await p.press('시작'); await p.press('적어 두었습니다'); };
   const board = async (p: typeof a) => (await p.text()).match(/민수.*?이닝.*?이닝/)?.[0];
 
-  await a.open(app.url, {});
-  await host.run(`document.querySelector('input[value=online]').click()`);
-  await join(a, '민수');
-  await a.press('방 만들기');
-  await a.sees('이 링크를 보내세요');
+  await Promise.all([a, b].map(p => p.open(app.url, { mode: 'online' })));
+  await a.login('민수'); await b.login('영희');
+  await a.host();
   await a.say('먼저 와서 기다려요');
   await a.sees('먼저 와서 기다려요');
   await a.capture('chat-waiting');
-  await guest.send('Page.navigate', { url: await host.run(`document.querySelector('input[readonly]').value`) });
-  await join(b, '영희');
-  await b.sees('민수 님의 초대');
-  await b.press('대결 참가');
+  await b.join('민수');
   await a.sees('영희 님과 대결 중');
   await b.sees('먼저 와서 기다려요');
   expect(true, '기다리며 한 말을 들어온 사람도 본다');
-  await b.models();
   await Promise.all([a.press('경기장으로'), b.press('경기장으로')]);
   await b.sees('민수 님이 칠 차례');
 

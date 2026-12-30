@@ -17,7 +17,6 @@ export function App() {
     }
     const net = new Net();
     g.attach(net);
-    if (net.invited) g.change({ mode: 'online' });
     setSession({ game: g, net });
     return () => { net.dispose(); g.dispose(); };
   }, []);

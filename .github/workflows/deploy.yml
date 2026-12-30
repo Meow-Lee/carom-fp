@@ -49,11 +49,14 @@ jobs:
         run: |
           key=$(printf 'carom-update:%s' "$CLOUDFLARE_API_TOKEN" | sha256sum | cut -d ' ' -f 1)
           echo "::add-mask::$key"
-          printf '{"UPDATE_KEY":"%s"}' "$key" > "$RUNNER_TEMP/secrets.json"
+          # 의견을 이슈로 올리는 토큰이 없어도 게임은 돌아간다. 그동안 의견은 서버의 DB에 쌓인다
+          test -n "$FEEDBACK_TOKEN" || echo "::warning::저장소 비밀 값 FEEDBACK_TOKEN이 없어 의견이 이슈로 올라가지 않습니다. docs/development.md의 배포 항목을 봐 주세요."
+          jq -n --arg key "$key" '{UPDATE_KEY: $key} + (if $ENV.FEEDBACK_TOKEN == "" then {} else {FEEDBACK_TOKEN: $ENV.FEEDBACK_TOKEN} end)' > "$RUNNER_TEMP/secrets.json"
           UPDATE_KEY="$key" node scripts/prepare-update.ts "$GAME_SERVER"
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           GAME_SERVER: ${{ vars.GAME_SERVER }}
+          FEEDBACK_TOKEN: ${{ secrets.FEEDBACK_TOKEN }}
       - run: npx wrangler deploy --secrets-file "$RUNNER_TEMP/secrets.json"
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

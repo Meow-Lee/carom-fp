@@ -11,7 +11,7 @@ npm start              # 배포용으로 빌드한 뒤 실행
 npm test
 npm run typecheck
 npm run calibrate      # 쿠션 반사를 파이브 앤 하프 시스템과 비교
-npm run check:online   # Chrome과 Edge를 두 사람으로 접속시켜 온라인 대결을 조작해 봄
+npm run check:online   # Chrome과 Edge를 두 사람으로 접속시켜 로그인, 방 목록, 온라인 대결을 조작해 봄
 npm run check:ai       # 빌드한 화면에서 AI와 대결해 봄
 npm run measure:ai -- three hard 55   # AI끼리 치게 해 에버리지를 잼(종목, 실력, 초)
 npm run check:browser  # Chrome, Edge의 계산 결과를 Node와 비교하고 게임을 조작해 봄
@@ -32,8 +32,11 @@ npm run check:four     # 네 브라우저로 4인 개인전, 도중에 빠지기
 - 조정할 계수는 `shared/physics/constants.ts`에 모여 있다. 바꾸면 `test/golden.ts`의 `EXPECTED`도 새 값으로 고친다.
 - 플레이어의 키(120~210cm)는 `src/game/player.ts`에서 눈높이로 바뀐다. 시점에만 쓰고 물리에는 넣지 않는다.
 - 휴대폰 조작은 `src/ui/Touch.tsx`(버튼과 큐 자리), `src/game/swipe.ts`(손놀림을 겨냥과 세기로 바꾸는 값), `src/game/touch.ts`(전체 화면, 화면 꺼짐 방지)에 있다. 전체 화면을 버튼으로 켤 수 없는 브라우저에서는 홈 화면에 추가하는 방법을 안내하고, 그렇게 연 화면의 모양은 `public/app.webmanifest`가 정한다. 주된 입력이 손가락인 기기(`pointer: coarse`)에서만 켜진다. 겨냥 속도나 세기가 맞지 않으면 `swipe.ts`의 값을 고친다.
-- 의견은 `server/feedback.ts`가 DB에 최근 1000개까지 저장한다. 주소 하나에서 한 시간에 5개까지 받는다. `Admin`으로 접속한 사람만 메뉴에서 보고 지울 수 있다. `Admin`은 서버가 켜질 때 스스로 만들어 두고, 아무도 새로 만들거나 그 이름으로 바꿀 수 없다. 주인은 온라인의 복구 코드 칸에 주인 코드를 넣어 들어간다. 코드는 `node scripts/owner-code.ts`로 만들며 `data/owner-code.txt`(git에 올리지 않음)에 남는다. 출력된 해시를 `wrangler.jsonc`의 `OWNER_HASH`(Node에서는 환경 변수)에 넣고 배포한다. 코드를 잃어버렸거나 저장소를 복사해 따로 운영할 때도 새로 만들어 바꾼다.
-- 닉네임은 방 밖에서 한 시간에 다섯 번까지 바꿀 수 있다. 전적은 번호로 이어져 있어 그대로 남는다.
+- 의견은 비공개 저장소의 GitHub 이슈로 받는다. `server/feedback.ts`가 먼저 DB에 적고, `server/issues.ts`로 이슈를 만든 뒤 지운다. 실패하면 남겨 두었다가 서버가 켜질 때와, 접속한 사람이 있는 동안 10분마다 다시 보낸다(최근 1000개까지). 주소 하나에서 한 시간에 5개까지 받고, 하루에 200개까지만 이슈로 올린다. 저장소는 `wrangler.jsonc`의 `FEEDBACK_REPO`, 토큰은 `FEEDBACK_TOKEN`이고 Node에서는 둘 다 환경 변수다. 하나라도 없으면 DB에 쌓아 두기만 한다. 의견이 오지 않으면 Cloudflare 로그에서 `의견을 전하지 못했습니다`를 찾아본다. 토큰이 만료됐으면 까닭이 적혀 있다.
+- 온라인은 닉네임과 비밀번호로 들어간다(`server/players.ts`). 없는 닉네임이면 새로 만든다. 브라우저에는 비밀번호 대신 무작위 토큰을 두고, 서버에는 토큰과 비밀번호의 해시만 둔다. 한 사람이 기기 10대까지 접속을 이어 갈 수 있고, 비밀번호를 바꾸면 다른 기기의 접속은 끊긴다. 비밀번호 해시의 비용(`COST`)은 무료 플랜에 맞춰 workerd에서 7ms쯤 걸리는 값으로 낮게 잡았다. 해시에 비용을 함께 적으므로 올려도 예전 비밀번호를 확인할 수 있다. 틀린 비밀번호는 주소마다 1분에 10번, 닉네임마다 10분에 20번까지 받는다. 이메일을 받지 않아 잊은 비밀번호는 되찾을 수 없고, 접속이 남아 있는 기기에서 바꿀 수만 있다.
+- 닉네임은 방 밖에서 한 시간에 다섯 번까지 바꿀 수 있다. 전적은 번호로 이어져 있어 그대로 남는다. `Admin`처럼 만든 사람으로 오해할 수 있는 닉네임은 쓸 수 없다.
+- 방은 모두 공개다. 서버가 자리가 남은 방을 최근 것부터 50개까지, 방에 없는 접속자에게 보낸다. 목록이 바뀌면 0.3초 동안 모아 한 번에 알리고 같은 내용은 보내지 않는다(`server/hub.ts`의 `relist`).
+- 휴대폰은 화면이 잠기거나 전화가 오면 소리를 멈추고 저절로 켜 주지 않는다. `src/game/audio.ts`가 누를 때와 화면으로 돌아올 때 다시 켜고, 그래도 안 되면 장치를 새로 만든다. 휴대폰 스피커는 낮은 소리를 거의 못 내므로 쿠션이나 발소리 같은 낮은 소리에는 400~900Hz를 조금 섞는다. 아이폰은 무음 스위치를 켜면 게임 소리도 나지 않는다.
 - 규칙은 `shared/rules`에 있다. `judge.ts`가 샷 하나를 판정하고 `match.ts`가 점수, 이닝, 후구, 승패를 정한다. 사람(`players`)과 편(`sides`)이 따로 있고, 점수와 목표는 편이 가진다. 개인전은 한 사람이 한 편이다. 후구는 편이 둘일 때만 있고, 셋 이상이면 두 수구를 차례마다 번갈아 쓴다.
 - **브라우저의 그래픽 가속을 켜고 쓰는 것을 전제로 한다.** Chrome과 Edge는 설정 → 시스템 → "가능한 경우 그래픽 가속 사용"을 켜고 브라우저를 다시 시작한다. 게임 중 `F`를 누르면 초당 화면 수와 그래픽 장치 이름이 보인다. `Basic Render Driver`나 `SwiftShader`가 보이면 가속이 꺼진 상태이고, 메뉴에도 안내가 뜬다.
 - 맥주와 취기는 `shared/condition.ts`, 초크와 삑사리 확률은 `shared/chalk.ts`에서 조정한다. **초크가 닳은 정도와 삑사리, 난입이 날 수 있다는 것은 화면과 README에 적지 않는다.** 모르고 겪는 돌발 상황으로 두기로 했다. 삑사리는 서버가 정한다. 내 화면에서 샷이 늦게 출발하지 않게 서버가 다음 샷의 난수(`luck`)를 미리 보내고 양쪽이 같은 계산을 한다. 화면에는 보이지 않지만 통신 내용을 뜯어보는 사람은 미리 알 수 있다.
@@ -45,7 +48,7 @@ npm run check:four     # 네 브라우저로 4인 개인전, 도중에 빠지기
 - 사람 모델은 Quaternius의 CC0 모델을 `scripts/build-people.ts`로 줄인 것이다. 출처는 `public/models/LICENSE.md`에 있다. 앉기, 엎드리기, 마시기, 춤은 코드로 관절을 움직인다(`people.ts`, `postures.ts`).
 - 온라인은 `server/`가 맡는다. 서버가 샷을 같은 물리로 계산해 점수와 공 위치를 정하고, 브라우저는 결과만 따른다. 주고받는 메시지는 `shared/protocol.ts`에 있다. **메시지의 모양을 바꾸면 그 파일의 `VERSION`을 올린다.** 배포 직후 예전 화면으로 접속한 사람에게 새로고침하라고 알려 준다.
 - 방장이 끊기면 다음 사람이 방장이 된다. 세 명 이상이면 기권하거나 90초 안에 돌아오지 않은 사람만 빠지고, 편이 하나만 남으면 끝난다. 치지 않는 사람의 자세는 절반만 보내 무료 한도를 아낀다.
-- 진행 중인 방은 서버 메모리에만 있어 서버를 끄거나 새로 배포하면 사라진다. 닉네임, 복구 코드의 해시, 경기 기록은 DB에 남는다. Node로 켜면 `data/carom.db`이고, 하루에 한 번 `data/backups`에 사본을 만들어 14개까지 둔다. 되살리려면 서버를 끄고 `carom.db-wal`, `carom.db-shm`을 지운 뒤 사본을 `carom.db`로 복사한다.
+- 진행 중인 방은 서버 메모리에만 있어 서버를 끄거나 새로 배포하면 사라진다. 닉네임, 비밀번호의 해시, 경기 기록은 DB에 남는다. Node로 켜면 `data/carom.db`이고, 하루에 한 번 `data/backups`에 사본을 만들어 14개까지 둔다. 되살리려면 서버를 끄고 `carom.db-wal`, `carom.db-shm`을 지운 뒤 사본을 `carom.db`로 복사한다.
 - 전적과 순위는 `server/records.ts`, 순위 조건은 `shared/records.ts`에 있다. 1:1 공식 경기만 순위에 들어가며 옵션은 서버가 정한다. 셋 이상의 경기는 `party_matches`, `party_players` 표에 따로 저장해 1:1 전적과 섞이지 않는다. 아무도 치지 않고 끝난 경기는 저장하지 않는다.
 - 기본은 이 PC에서만 접속할 수 있다. 같은 공유기의 다른 PC에서 접속하려면 환경 변수 `HOST=0.0.0.0`으로 실행하고 이 PC의 IP 주소로 연다.
 
@@ -55,12 +58,14 @@ npm run check:four     # 네 브라우저로 4인 개인전, 도중에 빠지기
 
 - 플레이어가 여는 화면은 GitHub Pages에 있고 `VITE_SERVER`로 받은 서버 주소의 `/ws`에 접속한다. 서버는 `wrangler.jsonc`의 `PAGE_ORIGIN`과 자기 주소에서 연 화면만 받는다. Cloudflare 주소에도 같은 화면이 있어 예비로 쓸 수 있다. 방과 전적은 Durable Object 하나가 맡는다. 게임 규칙과 방은 Node 서버와 같은 `server/` 코드를 쓰고, 접속부와 DB 연결만 다르다(`server/app.ts`와 `worker/index.ts`, `server/db-node.ts`와 `worker/db.ts`).
 - 서버를 바꾸면 진행 중인 경기가 끊긴다. 그래서 배포 작업이 먼저 `scripts/prepare-update.ts`로 점검을 알린다. 서버는 새 경기를 막고, 하던 경기가 끝나면(최대 5분) 바뀐다. 배포가 실패하면 10분 뒤 저절로 풀린다. 알릴 때 쓰는 열쇠(`UPDATE_KEY`)는 `CLOUDFLARE_API_TOKEN`에서 계산해 배포할 때마다 올리므로 따로 정하지 않는다. 토큰을 바꾼 직후의 배포는 열쇠가 달라 알리지 못하고 바로 바꾼다. Durable Object는 기본으로 접속이 있는 동안 최대 5분까지 옛 코드로 돌기 때문에 `wrangler.jsonc`의 `code_update_strategy`를 `immediate`로 둔다.
-- 배포한 뒤에는 `npm run check:live -- https://서버주소`로 샷의 결과, 응답 시간, 전적을 확인하고, `npm run check:online -- https://meow-lee.github.io/carom-fp/`로 두 브라우저의 대결을 확인한다. 실제 DB에 `점검봇1`, `점검봇2`를 만들어 두고 다시 쓴다(복구 코드는 `data/live-check.json`).
+- 배포한 뒤에는 `npm run check:live -- https://서버주소`로 샷의 결과, 응답 시간, 전적을 확인하고, `npm run check:online -- https://meow-lee.github.io/carom-fp/`로 두 브라우저의 대결을 확인한다. 실제 DB에 `점검봇1`, `점검봇2`를 만들어 두고 다시 쓴다(비밀번호는 `data/live-check-password.txt`).
 - GitHub Pages는 보안 헤더를 붙일 수 없어, 빌드할 때 `public/_headers`의 정책을 `index.html`에도 적는다(`vite.config.ts`).
-- 처음 한 번 저장소에 값 세 개를 넣고, Settings → Pages에서 배포 방식을 GitHub Actions로 고른다. 비밀 값은 명령을 실행하면 물어본다.
+- 처음 한 번 저장소에 값 네 개를 넣고, Settings → Pages에서 배포 방식을 GitHub Actions로 고른다. 비밀 값은 명령을 실행하면 물어본다.
   ```
   gh secret set CLOUDFLARE_API_TOKEN     # Cloudflare에서 "Edit Cloudflare Workers" 권한으로 만든 토큰
   gh secret set CLOUDFLARE_ACCOUNT_ID
   gh variable set GAME_SERVER            # 서버 주소. 예: https://carom-fp.이름.workers.dev
+  gh secret set FEEDBACK_TOKEN           # 의견을 이슈로 올릴 토큰. 없어도 배포는 된다
   ```
-- DB의 테이블을 바꿀 때는 이미 저장된 전적이 있다는 점에 주의한다. `server/db.ts`의 `SCHEMA`는 없는 테이블만 만든다.
+- `FEEDBACK_TOKEN`은 GitHub의 Settings → Developer settings → Fine-grained tokens에서 만든다. 대상은 의견을 받을 저장소 하나, 권한은 Issues의 Read and write만 고른다. 만료되면 새로 만들어 넣고 다시 배포한다. 의견 저장소는 플레이어의 글이 보이지 않게 비공개로 둔다.
+- DB의 테이블을 바꿀 때는 이미 저장된 전적이 있다는 점에 주의한다. `server/db.ts`의 `SCHEMA`는 없는 테이블만 만든다. 이미 있는 테이블의 모양을 바꾸려면 `DB_VERSION`을 올리고 `prepareDb`에 옮기는 방법을 적는다.
