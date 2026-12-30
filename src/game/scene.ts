@@ -3,7 +3,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { BUTT_RADIUS, CUE_LENGTH, CUSHION_WIDTH, RAIL_TOP, TIP_RADIUS } from '../../shared/cue-lift.ts';
 import type { Point } from '../../shared/physics/ball.ts';
 import type { Table } from '../../shared/physics/constants.ts';
-import type { BallColor, BallIndex, Setup } from '../../shared/setups.ts';
+import type { BallColor, BallIndex, GameKind, Setup } from '../../shared/setups.ts';
 import { BENCH, FRIDGE, ROOM, TABLE_EDGE, TABLE_HEIGHT } from './player.ts';
 import { isDance } from '../../shared/protocol.ts';
 import type { AvatarPose } from '../../shared/protocol.ts';
@@ -18,6 +18,9 @@ import { loadPeople } from './people.ts';
 import type { Look, People } from './people.ts';
 import { buildBeer, DrinkView } from './drink.ts';
 import type { Pose } from './player.ts';
+import { BOARD, BoardView } from './board.ts';
+import type { Match } from '../../shared/rules/match.ts';
+import { widen } from './shapes.ts';
 import type { BallView } from './playback.ts';
 import { isSoftware } from './quality.ts';
 import { ballTexture, clothTexture, diamondChart, floorTexture, paint, panelTexture, poster, SCONCE, shade, wallTexture, woodTexture } from './textures.ts';
@@ -46,6 +49,7 @@ export class Scene {
   /** 세러머니를 할 때만 보이는 내 모습 */
   private readonly self = new Avatar();
   readonly crowd = new Crowd();
+  private readonly board = new BoardView();
   private people: People | null = null;
   private selfLook: Look = 'hoodie';
   private tableGroup = new THREE.Group();
@@ -78,7 +82,7 @@ export class Scene {
     env.dispose();
     this.scene.background = new THREE.Color('#0d0f11');
     this.ghost.rotation.x = -Math.PI / 2;
-    this.scene.add(buildRoom(), buildFridge(), this.tableGroup, this.cue, this.bridge.group, this.guide, this.ghost, this.camera, this.self.group, this.crowd.group);
+    this.scene.add(buildRoom(), buildFridge(), this.tableGroup, this.cue, this.bridge.group, this.guide, this.ghost, this.camera, this.self.group, this.crowd.group, this.board.group);
     this.camera.add(this.chalk.group, this.drink.group);
     this.setGuide(null);
     void this.loadPeople();
@@ -285,6 +289,9 @@ export class Scene {
     this.ghost.scale.setScalar(this.radius);
   }
 
+  /** 벽의 점수판에 이 경기를 보여 준다. 연습이면 null */
+  setBoard(match: Match | null, kind: GameKind): void { this.board.show(match, kind); }
+
   /** 구경꾼이 볼 공을 알려 주고 움직인다. */
   updateCrowd(dt: number, ball: Point) { return this.crowd.update(dt, ball, this.blocks); }
 
@@ -330,12 +337,6 @@ export class Scene {
   }
 
   dispose(): void { this.setRivals([]); this.renderer.dispose(); }
-}
-
-/** 세로 화면은 좌우가 좁아 테이블이 잘리므로 위아래 시야를 넓힌다. 너무 넓히면 가운데가 작아져 겨냥하기 어렵다. */
-function widen(fov: number, aspect: number): number {
-  if (aspect >= 1) return fov;
-  return 2 * Math.atan(Math.tan(fov * Math.PI / 360) * Math.min(1.6, aspect ** -0.75)) * 180 / Math.PI;
 }
 
 /** 게임 화면을 만들기 전에 어떤 장치로 그리게 될지 알아본다. */
@@ -488,7 +489,7 @@ function furnish(g: THREE.Group): void {
     art.position.z = 0.022;
     return [box(w + 0.07, h + 0.07, 0.02, frame, 0, 0, 0.01), art];
   };
-  hang(0, -L / 6, 1.6, ...picture(0.95, 0.6, diamondChart));
+  hang(1, BOARD.x, 1.6, ...picture(0.95, 0.6, diamondChart)); // 맞은편 벽에는 점수판이 있다
   hang(0, L / 6, 1.6, ...picture(0.6, 0.8, c => poster(c, '3', '쿠션', '#8f2b22')));
   hang(2, 0, 1.6, ...picture(0.6, 0.8, c => poster(c, '4', '구', '#1f5a46')));
 
@@ -529,7 +530,7 @@ function buildFridge(): THREE.Group {
     spots.forEach((p, i) => many.setMatrixAt(i, new THREE.Matrix4().makeTranslation(p.x, p.y + part.position.y, p.z)));
     g.add(many);
   }
-  const glass = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.08, h - 0.4), new THREE.MeshStandardMaterial({ color: '#cfe6f2', transparent: true, opacity: 0.12, roughness: 0.05 }));
+  const glass = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.08, h - 0.4), new THREE.MeshStandardMaterial({ color: '#cfe6f2', transparent: true, opacity: 0.12, roughness: 0.05, depthWrite: false }));
   glass.position.set(0, h / 2, d / 2 - 0.02);
   g.add(glass, box(0.025, 0.5, 0.03, shelf, -w / 2 + 0.08, 1.05, d / 2 + 0.01));
   const sign = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.1, 0.15), new THREE.MeshBasicMaterial({ map: paint(512, 128, c => {

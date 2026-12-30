@@ -89,22 +89,30 @@ const alone = withBrowser('chrome', '1000,800', async page => {
   await playing();
   expect(await page.run(`sounds.length === 2 && sounds[0].state === 'closed'`), '눌러도 켜지지 않으면 소리 장치를 새로 만든다');
   await clean('서 있을 때');
-  const places = () => page.run(`JSON.stringify([...document.querySelectorAll('.pads button')].map(b => [b.textContent, b.getBoundingClientRect().x, b.getBoundingClientRect().y]))`), before = await places();
+  const places = () => page.run(`JSON.stringify([...document.querySelectorAll('.ring button')].map(b => [b.textContent, b.getBoundingClientRect().x, b.getBoundingClientRect().y]))`), before = await places();
   await p.capture('touch-walk');
   // 조이스틱으로 공 가까이 걸어가 그 자리에서 엎드린다
   const stick = await p.box(`document.querySelector('.stick')`), cx = stick.x + stick.w / 2, cy = stick.y + stick.h / 2;
   await page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: cx, y: cy }] });
   await page.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: cx, y: cy - 50 }] });
-  await until(() => page.run(`!!(${p.button('엎드리기')})`), 6);
-  await page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await wait(500);
+  // 조이스틱을 놓지 않은 채 다른 손가락으로 누른다. 휴대폰은 이럴 때 click을 보내지 않는다
+  for (const label of ['점프', '초크칠']) {
+    const b = await p.box(p.button(label)), walking = { x: cx, y: cy - 50, id: 0 };
+    await page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [walking, { x: b.x + b.w / 2, y: b.y + b.h / 2, id: 1 }] });
+    await wait(60);
+    await page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    expect(await until(() => page.run(`[...document.querySelectorAll('button')].find(b => b.textContent === '${label}').disabled`), 1).then(() => true, () => false), `걸으면서 ${label} 버튼을 누른다`);
+    await until(() => page.run(`!!(${p.button(label)})`), 5);
+  }
   await clean('공 가까이');
-  expect(await places() === before, '버튼이 새로 나와도 다른 버튼은 자리를 옮기지 않는다');
+  expect(await places() === before, '할 수 있는 것이 달라져도 버튼은 자리를 옮기지 않는다');
   await p.tap('점프');
   await until(() => page.run(`[...document.querySelectorAll('button')].find(b => b.textContent === '점프').disabled`));
   await until(() => page.run(`!!(${p.button('점프')})`), 3);
   expect(true, '뛰어올랐다 내려온다');
-  await p.tap('엎드리기');
-  await p.sees('일어나기', 8); // 다 엎드릴 때까지 기다리지 않고 눌러도 바뀌어야 한다
+  await p.tap('공치기');
+  await p.sees('일어나기', 1.5); // 공이 가까우면 걷지 않고 바로 엎드린다. 다 엎드릴 때까지 기다리지 않고 눌러도 바뀌어야 한다
   await p.tap('왼손으로');
   await until(() => page.run(`!!(${p.button('오른손으로')})`));
   await wait(500);
@@ -113,8 +121,18 @@ const alone = withBrowser('chrome', '1000,800', async page => {
   await p.tap('일어나기');
   await until(() => page.run(`!!document.querySelector('.stick')`));
   expect(true, '걸어 다니다 그 자리에서 엎드리고, 손을 바꾼다');
-  await p.tap('치러 가기');
+  // 공에서 멀어진 뒤 누르면 걸어가서 엎드린다. 걸어가는 동안에도 뛰고 초크칠할 수 있다
+  await p.hold(667, 375);
+  await page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: cx, y: cy }] });
+  await page.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: cx, y: cy + 50 }] });
+  await wait(1500);
+  await page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await p.tap('공치기');
+  await p.tap('초크칠');
+  await p.sees('초크칠하는 중', 1.5);
+  await p.tap('점프');
   await p.sees('일어나기', 8);
+  expect(true, '걸어가는 동안 초크칠하고 뛴 뒤 엎드린다');
   await wait(600);
   await clean('엎드렸을 때');
   await p.capture('touch-stance');
@@ -131,10 +149,9 @@ const alone = withBrowser('chrome', '1000,800', async page => {
   await p.capture('touch-rolling');
   await p.sees('되돌리기');
   await p.tap('되돌리기');
-  await p.sees('치러 가기');
+  await p.sees('공치기');
   await p.tap('초크칠');
   await p.sees('초크칠하는 중');
-  await until(async () => (await p.text()).includes('맥주'));
   await p.tap('맥주');
   await p.sees('마시는 중', 8);
   await p.capture('touch-beer');
@@ -144,7 +161,14 @@ const alone = withBrowser('chrome', '1000,800', async page => {
   await wait(500);
   await clean('세로로 서 있을 때');
   await p.capture('touch-portrait');
-  await p.tap('치러 가기'); await p.sees('일어나기', 8); await wait(600);
+  // 카메라 구멍이 위쪽을 가리는 휴대폰
+  await page.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 47, bottom: 34 } }); await wait(300);
+  const menu = await p.box(p.button('메뉴')), hit = await p.box(p.button('공치기'));
+  expect(menu.y >= 47 && hit.y + hit.h <= 667 - 34, `카메라 구멍과 아래쪽 막대를 피한다: 메뉴 ${menu.y}, 공치기 아래 ${hit.y + hit.h}`);
+  await clean('카메라 구멍이 있을 때');
+  await p.capture('touch-notch');
+  await page.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 0, bottom: 0 } }); await wait(300);
+  await p.tap('공치기'); await p.sees('일어나기', 8); await wait(600);
   await clean('세로로 엎드렸을 때');
   await p.capture('touch-portrait-stance');
   await p.shoot(9);
@@ -174,7 +198,7 @@ const alone = withBrowser('chrome', '1000,800', async page => {
   // AI와 한 번씩 주고받는다
   await p.open(app.url, { mode: 'ai', kind: 'four', level: 'easy' });
   await p.tap('대결 시작');
-  await p.tap('치러 가기');
+  await p.tap('공치기');
   await p.sees('일어나기', 8);
   await wait(600);
   await p.capture('touch-opening');
@@ -187,6 +211,13 @@ const alone = withBrowser('chrome', '1000,800', async page => {
   await p.shoot(5);
   await p.sees('AI가 칠 차례', 15);
   await clean('AI 차례');
+  expect(await page.run(`[...document.querySelectorAll('button')].find(b => b.textContent === '공치기')?.disabled === true`), '내 차례가 아니면 공치기 버튼이 흐리게 남는다');
+  await p.tap('점수판'); await wait(700);
+  expect(await page.run(`!document.querySelector('.score')`), '점수판을 가까이서 본다');
+  await p.capture('touch-board');
+  await p.hold(375, 667); await wait(500); await p.capture('touch-board-portrait');
+  await p.hold(667, 375); await wait(300);
+  await p.tap('닫기'); await wait(600);
   await p.hold(375, 667); await wait(400);
   await clean('세로, AI 차례');
   await p.capture('touch-ai-portrait');
@@ -257,7 +288,7 @@ const together = live ? null : withBrowser('chrome', '1000,800', mobile => withB
   await p.capture('touch-four-portrait');
   await p.hold(844, 390); await wait(300);
   expect(true, '채팅을 주고받는다');
-  await p.tap('치러 가기');
+  await p.tap('공치기');
   await p.sees('일어나기', 8);
   await wait(600);
   await p.swipe(200, 200, 200, 0);

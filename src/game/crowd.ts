@@ -3,14 +3,16 @@ import type { Point } from '../../shared/physics/ball.ts';
 import type { Table } from '../../shared/physics/constants.ts';
 import { GUST } from '../../shared/physics/gust.ts';
 import type { Gust } from '../../shared/physics/gust.ts';
+import { IDLING, pick, REACTIONS, WATCHING } from './antics.ts';
+import type { Antic, Reaction, Stature } from './antics.ts';
+import { buildBeer } from './drink.ts';
 import type { Look, People, Person, Posture } from './people.ts';
 import { BENCH, TABLE_EDGE, TABLE_HEIGHT } from './player.ts';
 import type { Block } from './player.ts';
-import { blow, cheer, clap, frame, laugh, sit } from './postures.ts';
+import { blow, cheer, frame, sit } from './postures.ts';
 import { ease } from './shapes.ts';
 import { shade } from './textures.ts';
 
-export type Reaction = 'clap' | 'cheer' | 'laugh';
 export type CrowdSound = 'step' | 'blow' | 'laugh';
 
 interface Seat extends Point { sit: boolean; look: Look; height: number; paint?: Record<string, string> }
@@ -30,6 +32,11 @@ export const GHOST = 0.25;
 /** 난입한 사람이 서는 자리: 쿠션 날에서 바깥으로 */
 const STAND = TABLE_EDGE + 0.19;
 
+/** 한 사람이 지금 하는 동작과 다음에 할 때(crowd의 시간, 초). gaze는 지금 보는 쪽 */
+interface Doing { antic: Antic | null; last: Antic | null; from: number; until: number; gaze: NonNullable<Posture['look']> | null }
+/** 동작이 바뀔 때 손이 순간 이동하지 않게 잇는 시간(초) */
+const BLEND = 0.35;
+
 interface Raid { who: number; gust: Gust; clock: number; path: Point[]; length: number; start: number; back: number; spot: Point; steps: number; blown: boolean }
 
 export class Crowd {
@@ -37,6 +44,11 @@ export class Crowd {
   private members: Person[] = [];
   private raid: Raid | null = null;
   private mood: { kind: Reaction; from: number; until: number } | null = null;
+  private doing: Doing[] = SEATS.map(() => ({ antic: null, last: null, from: 0, until: 0, gaze: null }));
+  private bottles: THREE.Group[] = [];
+  /** 지난번에 본 공의 자리와, 공이 구르고 있는지 */
+  private seen: Point | null = null;
+  private rolling = false;
   private time = 0;
   private sounds: CrowdSound[] = [];
 
@@ -45,12 +57,22 @@ export class Crowd {
       const p = people.create(s.look, s.height, s.paint);
       p.mesh.castShadow = false;
       p.group.add(shade(0.75, 0.75, 0, 0, 0.55));
-      this.group.add(p.group);
+      const bottle = buildBeer();
+      bottle.visible = false;
+      this.bottles.push(bottle);
+      this.group.add(p.group, bottle);
       return p;
     });
+    // 처음부터 저마다 다른 때에 움직이기 시작한다
+    for (const d of this.doing) d.until = this.time + Math.random() * 3;
   }
 
-  react(kind: Reaction, seconds = 2.4): void { this.mood = { kind, from: this.time, until: this.time + seconds }; }
+  /** 모두가 조금씩 다른 때에 저마다 다른 동작으로 반응한다. */
+  react(kind: Reaction, seconds = 2.6): void {
+    this.mood = { kind, from: this.time, until: this.time + seconds };
+    // 하던 딴짓은 바로 접는다
+    this.doing.forEach((d, i) => { d.until = Math.min(d.until, this.time + BLEND + i * 0.09); });
+  }
 
   /** 가장 가까운 구경꾼이 뛰어나와 분다. elapsed는 친 뒤 지난 시간(초) */
   enter(gust: Gust, elapsed: number, table: Table): void {
@@ -62,7 +84,7 @@ export class Crowd {
   }
 
   /** 난입을 그만둔다(되돌리기, 새 경기). */
-  clear(): void { this.raid = null; this.mood = null; }
+  clear(): void { this.raid = null; this.mood = null; for (const d of this.doing) d.until = Math.min(d.until, this.time + BLEND); }
 
   /** 지금 부는 중인지 */
   get blowing(): boolean { const r = this.raid; return r !== null && r.clock >= r.gust.t - LEAN && r.clock < r.back + 0.8; }
@@ -72,27 +94,59 @@ export class Crowd {
     this.time += dt;
     this.sounds = [];
     if (this.mood && this.time > this.mood.until) this.mood = null;
+    if (this.seen && dt > 0) this.rolling = Math.hypot(ball.x - this.seen.x, ball.y - this.seen.y) > 0.02 * dt;
+    this.seen = { x: ball.x, y: ball.y };
     this.members.forEach((m, i) => {
-      if (this.raid?.who === i) this.charge(m, this.raid, dt); else this.watch(m, SEATS[i], i, dt, ball);
+      if (this.raid?.who === i) { this.bottles[i].visible = false; this.doing[i].gaze = null; this.charge(m, this.raid, dt); } else this.watch(m, SEATS[i], i, dt, ball);
       m.fade(blocks([m.at('Head'), m.at('Chest'), m.at('Body')]) ? GHOST : 1, dt);
     });
     return this.sounds;
   }
 
+  /** 하던 동작이 끝났으면 다음 것을 고른다. 딴짓 사이에는 잠깐 쉬고, 반응할 때는 이어서 한다. */
+  private next(d: Doing, i: number): void {
+    if (this.time < d.until) return;
+    if (d.antic) d.last = d.antic;
+    // 남은 시간이 짧으면 새로 시작하지 않는다
+    const { mood } = this, eager = mood !== null && mood.until - this.time > 0.7;
+    if (!eager && d.antic) { d.antic = null; d.from = this.time; d.until = this.time + 0.4 + Math.random() * 2.2; return; }
+    const list = eager ? REACTIONS[mood.kind] : this.rolling ? Object.values(WATCHING) : [...Object.values(WATCHING), ...Object.values(IDLING)];
+    d.antic = pick(list, SEATS[i].sit, d.last, Math.random);
+    const [least, most] = d.antic.time, span = least + (most - least) * Math.random();
+    d.from = this.time;
+    d.until = this.time + (eager ? Math.min(span, mood.until - this.time) : span);
+  }
+
   private watch(m: Person, s: Seat, i: number, dt: number, ball: Point): void {
-    const yaw = Math.atan2(-s.y, -s.x * 0.5), f = frame(s.x, -s.y, yaw, m.height);
-    m.place(s.x, -s.y, yaw);
+    const d = this.doing[i];
+    this.next(d, i);
+    const { antic } = d, t = this.time - d.from, k = antic ? Math.min(ease(t / BLEND), ease((d.until - this.time) / BLEND)) : 0, hop = (antic?.hop?.(t) ?? 0) * k * m.height;
+    const yaw = Math.atan2(-s.y, -s.x * 0.5), f = frame(s.x, -s.y, yaw, m.height, hop), seat = s.sit ? BENCH.h / m.height : null;
+    m.place(s.x, -s.y, yaw, hop);
     m.animate(dt, 0);
-    const seat = BENCH.h / m.height;
-    if (s.sit) m.pose(sit(f, seat, this.time + i));
-    if (this.mood) {
-      const { kind, from, until } = this.mood, late = i * 0.13;
-      const k = Math.min(ease((this.time - from - late) / 0.3), ease((until - this.time + late - 0.5) / 0.3));
-      const chest = (s.sit ? seat + 0.05 : 0.468) + 0.2, t = this.time + i * 1.7;
-      // 셋 중 하나는 박수 대신 환호한다
-      m.pose(kind === 'laugh' ? laugh(f, chest, t) : kind === 'cheer' || i % 3 === 2 ? cheer(f, chest, t) : clap(f, chest, t), k);
-    }
-    m.pose({ look: glance(s, m.height * 0.93, yaw, ball) });
+    if (seat !== null) m.pose(sit(f, seat, this.time + i));
+    const me: Stature = { seat, chest: (seat === null ? 0.468 : seat + 0.05) + 0.2 };
+    if (antic) m.pose(antic.pose(f, me, t, d.until - d.from), k);
+    m.pose({ look: this.gaze(d, s, i, m.height * (me.chest + 0.262), yaw, ball, dt) });
+    const bottle = this.bottles[i];
+    bottle.visible = antic?.bottle === true && k > 0.5;
+    if (!bottle.visible) return;
+    // 입에 가까울수록 병을 기울인다. 병 입구가 얼굴 쪽으로 온다
+    const hand = m.hollow('R'), sip = ease((hand.y / m.height - me.chest - 0.02) / 0.08), up = f.dir(-0.15, 1 - 0.75 * sip, -sip);
+    bottle.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), up);
+    bottle.position.copy(hand).addScaledVector(up, -0.06);
+  }
+
+  /** 고개를 천천히 돌린다. 공이 구르면 하던 일이 무엇이든 공을 본다. */
+  private gaze(d: Doing, s: Seat, i: number, eye: number, yaw: number, ball: Point, dt: number): NonNullable<Posture['look']> {
+    const kind = this.rolling ? undefined : d.antic?.look, t = this.time + i * 2.3;
+    const goal = kind === 'mate' ? glance(s, eye, yaw, SEATS[mateOf(i)], SEATS[mateOf(i)].sit ? 1.15 : 1.6)
+      : kind === 'around' ? { yaw: yaw + 0.9 * Math.sin(t * 1.5), pitch: 0.12 * Math.sin(t * 0.9) }
+      : kind === 'up' ? { yaw, pitch: 0.35 } : kind === 'down' ? { yaw, pitch: -0.55 } : glance(s, eye, yaw, ball, TABLE_HEIGHT);
+    const now = d.gaze ??= goal, ratio = 1 - Math.exp(-dt * 7);
+    now.yaw += Math.atan2(Math.sin(goal.yaw - now.yaw), Math.cos(goal.yaw - now.yaw)) * ratio;
+    now.pitch += (goal.pitch - now.pitch) * ratio;
+    return now;
   }
 
   private charge(m: Person, r: Raid, dt: number): void {
@@ -117,11 +171,14 @@ export class Crowd {
   }
 }
 
-/** 고개를 돌릴 수 있는 만큼만 공을 본다. */
-function glance(from: Point, eye: number, facing: number, ball: Point): NonNullable<Posture['look']> {
+/** 말을 걸 상대: 가장 가까운 구경꾼 */
+const mateOf = (i: number) => SEATS.map((s, n) => ({ n, away: n === i ? Infinity : gap(s, SEATS[i]) })).reduce((a, b) => b.away < a.away ? b : a).n;
+
+/** 고개를 돌릴 수 있는 만큼만 그쪽을 본다. height는 보는 것의 높이 */
+function glance(from: Point, eye: number, facing: number, ball: Point, height: number): NonNullable<Posture['look']> {
   const dx = ball.x - from.x, dy = ball.y - from.y, off = Math.atan2(dy, dx) - facing;
   const turn = Math.max(-1.1, Math.min(1.1, Math.atan2(Math.sin(off), Math.cos(off))));
-  return { yaw: facing + turn, pitch: -Math.atan2(eye - TABLE_HEIGHT, Math.hypot(dx, dy)) };
+  return { yaw: facing + turn, pitch: -Math.atan2(eye - height, Math.hypot(dx, dy)) };
 }
 
 const gap = (a: Point, b: Point) => Math.hypot(b.x - a.x, b.y - a.y);

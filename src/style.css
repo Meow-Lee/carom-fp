@@ -97,6 +97,14 @@ i.none { display: inline-block; width: 0; }
 .clock small { display: block; margin-top: 4px; font-size: 13px; font-weight: 400; }
 .alert { position: absolute; top: 112px; left: 50%; transform: translateX(-50%); margin: 0; padding: 8px 18px; border-radius: 6px; background: #5a3512; }
 .event { position: absolute; bottom: 76px; left: 50%; transform: translateX(-50%); margin: 0; padding: 8px 22px; border-radius: 6px; background: #7a2417e0; font-size: 20px; font-weight: 600; }
+/* 쿠션을 세 번 이상 돌아 득점했다. 시간은 feat.ts의 FEAT_TIME과 같다 */
+.feat { position: absolute; top: 26%; left: 0; right: 0; margin: 0; display: flex; flex-direction: column; align-items: center; color: #ffe08a; text-shadow: 0 2px 0 #7a3b00, 0 4px 18px #000; animation: feat 2.6s both; }
+.feat b { font-size: 64px; font-weight: 800; line-height: 1.1; }
+.feat span { font-size: 24px; font-weight: 700; color: #fff; }
+.feat.g2 { color: #ffb45e; } .feat.g2 b { font-size: 76px; }
+.feat.g3 { color: #ff8a7a; } .feat.g3 b { font-size: 90px; }
+@keyframes feat { 0% { opacity: 0; transform: translateY(40px) scale(0.4); } 12% { opacity: 1; transform: translateY(0) scale(1.18); } 20% { transform: scale(1); } 72% { opacity: 1; transform: translateY(-18px); } 100% { opacity: 0; transform: translateY(-70px); } }
+@media (prefers-reduced-motion: reduce) { .feat { animation-name: glow; } @keyframes glow { 0%, 100% { opacity: 0; } 12%, 72% { opacity: 1; } } }
 .feed { position: absolute; left: 24px; bottom: 28px; width: min(360px, 30vw); display: flex; flex-direction: column; gap: 6px; }
 .feed p, .talk p { margin: 0; overflow-wrap: anywhere; color: inherit; }
 .feed .line { align-self: flex-start; padding: 4px 10px; border-radius: 6px; background: #101316a0; }
@@ -144,8 +152,9 @@ i.none { display: inline-block; width: 0; }
 .touch .menu input:is([type=radio], [type=checkbox]) { width: 20px; height: 20px; margin: 0; }
 .touch .menu input[type=range] { height: 28px; }
 
-.touch .hud { --l: max(12px, env(safe-area-inset-left)); --r: max(12px, env(safe-area-inset-right)); touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; font-size: 13px; }
-.swipe { position: absolute; inset: 0; pointer-events: auto; }
+/* 카메라 구멍과 상태 표시줄, 아래쪽 막대를 피해 그 안쪽에만 놓는다 */
+.touch .hud { --t: env(safe-area-inset-top, 0px); --b: env(safe-area-inset-bottom, 0px); inset: var(--t) 0 var(--b); --l: max(12px, env(safe-area-inset-left)); --r: max(12px, env(safe-area-inset-right)); touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; font-size: 13px; }
+.swipe { position: absolute; inset: calc(-1 * var(--t)) 0 calc(-1 * var(--b)); pointer-events: auto; }
 .hud button { pointer-events: auto; padding: 0 14px; min-height: 46px; border: 1px solid #ffffff2e; border-radius: 8px; background: #101316c0; color: inherit; font-weight: 600; touch-action: none; }
 .hud button:active { background: #363e46; }
 .hud button.main { background: #2f7d57; border-color: transparent; }
@@ -153,6 +162,18 @@ i.none { display: inline-block; width: 0; }
 .hud button.full { position: absolute; top: 8px; left: calc(var(--l) + 66px); min-height: 40px; padding: 0 9px; }
 .hud button.full svg { display: block; }
 .touch .menu summary { padding: 6px 0; color: #9fe0bd; }
+/* 서 있을 때의 둥근 버튼. right와 bottom은 이 칸의 오른쪽 아래에서 잰다 */
+.ring { position: absolute; right: var(--r); bottom: 12px; width: 220px; height: 176px; transform-origin: right bottom; }
+.touch .hud .ring button { position: absolute; width: 52px; height: 52px; min-height: 0; padding: 0; border-radius: 50%; font-size: 13px; line-height: 1.15; word-break: keep-all; }
+.touch .hud .ring .hit { right: 0; bottom: 0; width: 84px; height: 84px; font-size: 18px; background: #2f7d57; border-color: #8fd3b0; }
+.touch .hud .ring .jump { right: 94px; bottom: 0; width: 60px; height: 60px; font-size: 15px; }
+.touch .hud .ring .chalk { right: 164px; bottom: 0; width: 56px; height: 56px; }
+.touch .hud .ring .taunt { right: 8px; bottom: 94px; width: 60px; height: 60px; background: #a8552a; }
+.ring .beer { right: 86px; bottom: 66px; } .ring .fourth { right: 146px; bottom: 64px; }
+.ring .reset { right: 86px; bottom: 124px; } .ring .board { right: 146px; bottom: 124px; }
+.touch .hud .ring .lit { background: #2f7d57; }
+.touch .hud .ring button:disabled { color: #eceae466; background: #10131670; border-color: #ffffff1c; }
+@media (max-width: 355px) { .ring { transform: scale(0.84); } }
 /* 왼쪽 아래 112px은 조이스틱이나 겨냥 버튼 자리다 */
 .pads { position: absolute; left: calc(var(--l) + 124px); bottom: 12px; width: 52vw; display: grid; grid-template: repeat(2, 46px) / repeat(4, minmax(0, 1fr)); gap: 8px; }
 .pads.stance { width: auto; right: calc(var(--r) + 224px); }
@@ -187,6 +208,11 @@ i.none { display: inline-block; width: 0; }
 .touch .clock { top: 10px; right: var(--r); font-size: 26px; }
 .touch .stats { top: 54px; left: var(--l); }
 .touch .hud .corner { right: var(--r); bottom: 12px; gap: 6px; }
+/* 서 있을 때는 오른쪽이 버튼 자리라 조이스틱 옆에 둔다 */
+.touch .hud:has(.ring) .corner { right: auto; left: calc(var(--l) + 124px); align-items: flex-start; }
+.touch .hud:has(.ring) .corner .speed { align-items: flex-start; }
+.touch .hud:has(.ring) .event { max-width: calc(100vw - 2 * (var(--r) + 230px)); text-align: center; }
+.touch .feat { top: 20%; } .touch .feat b { font-size: 48px; } .touch .feat span { font-size: 18px; } .touch .feat.g2 b { font-size: 56px; } .touch .feat.g3 b { font-size: 64px; }
 .touch .hud:has(.cue) .corner { right: calc(var(--r) + 104px); }
 .touch .hud .spin { width: 112px; }
 .touch .spin svg { display: block; pointer-events: auto; touch-action: none; }
@@ -199,10 +225,12 @@ i.none { display: inline-block; width: 0; }
 .touch .hud .result { top: 8px; max-height: calc(100% - 76px); overflow-y: auto; padding: 10px 20px; pointer-events: auto; touch-action: pan-y; }
 .touch .result h2 { margin: 0 0 4px; font-size: 18px; }
 .touch .hud .result :is(th, td) { padding: 2px 8px; }
-.touch .book { left: 0; z-index: 1; padding: 20px max(20px, env(safe-area-inset-right)) 20px max(20px, env(safe-area-inset-left)); max-width: none; }
+.touch .book { left: 0; z-index: 1; padding: max(20px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) 20px max(20px, env(safe-area-inset-left)); max-width: none; }
 
 /* 세로로 든 휴대폰: 위에는 점수와 알림, 아래 엄지가 닿는 곳에는 조작을 모은다 */
 @media (orientation: portrait) {
+  .touch .hud:has(.ring) .corner { left: var(--l); bottom: 136px; }
+  .touch .hud:has(.ring) .event { bottom: 204px; max-width: calc(100vw - 24px); }
   .touch .hud .score { top: 56px; left: var(--l); right: var(--r); transform: none; }
   .touch .hud .score > div { min-width: 0; }
   .touch .hud .score.many { grid-template-columns: 1fr 1fr; }
@@ -225,7 +253,9 @@ i.none { display: inline-block; width: 0; }
   .pads.over { bottom: 12px; }
   .cue { top: auto; height: min(42vh, 320px); }
   /* 속도와 취기는 큐 자리 위로 옮긴다 */
-  .touch .hud:has(.cue) .corner > :is(.speed, span) { position: fixed; right: var(--r); bottom: calc(min(42vh, 320px) + 18px); }
-  .touch .hud:has(.cue) .corner > :is(span, .drunk) { bottom: calc(min(42vh, 320px) + 76px); }
+  .touch .hud:has(.cue) .corner > :is(.speed, span) { position: fixed; right: var(--r); bottom: calc(var(--b) + min(42vh, 320px) + 18px); }
+  .touch .hud:has(.cue) .corner > :is(span, .drunk) { bottom: calc(var(--b) + min(42vh, 320px) + 76px); }
   .touch .hud .result { top: 56px; width: calc(100vw - 16px); max-height: calc(100% - 136px); padding: 10px; overflow-x: auto; }
 }
+/* 전체 화면이면 카메라 구멍의 자리를 알려 주지 않는 휴대폰도 있어 위쪽을 조금 비운다 */
+@media (orientation: portrait) and (display-mode: fullscreen) { .touch .hud { --t: max(32px, env(safe-area-inset-top, 0px)); } }

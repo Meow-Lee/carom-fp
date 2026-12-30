@@ -28,23 +28,9 @@ export function sit(f: Frame, seat: number, time: number): Posture {
   };
 }
 
-/** 손뼉. 손만 움직이므로 앉아서도 쓴다. chest는 가슴 높이 */
-export function clap(f: Frame, chest: number, time: number): Posture {
-  const gap = 0.018 + 0.075 * Math.abs(Math.sin(time * 11));
-  const hand = (s: number): Hand => ({ at: f.at(s * gap, chest, 0.2), dir: f.dir(-s * 0.15, 0.75, 0.6), palm: f.dir(-s, 0, 0) });
-  return { hands: [hand(-1), hand(1)] };
-}
-
-/** 배를 잡고 웃기 */
-export function laugh(f: Frame, chest: number, time: number): Posture {
-  const shake = 0.012 * Math.sin(time * 26);
-  const hand = (s: number): Hand => ({ at: f.at(s * ANKLE, chest - 0.14 + shake, 0.115), dir: f.dir(-s, 0.1, 0.25), palm: f.dir(0, 0, -1) });
-  return { spine: f.dir(0, 1, 0.22 + shake * 3), hands: [hand(-1), hand(1)] };
-}
-
 /** 두 팔을 들고 환호하기 */
 export function cheer(f: Frame, chest: number, time: number): Posture {
-  const pump = 0.05 * Math.sin(time * 13);
+  const pump = 0.11 * Math.sin(time * 9);
   const hand = (s: number): Hand => ({ at: f.at(s * 0.19, chest + 0.36 + pump * s, 0.06), dir: f.dir(s * 0.1, 1, 0), palm: f.dir(0, 0, 1), fist: true });
   return { hands: [hand(-1), hand(1)] };
 }

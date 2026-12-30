@@ -4,6 +4,7 @@ import { useSyncExternalStore } from 'react';
 import type { Game, View } from '../game/game.ts';
 import type { Net, NetView } from '../game/net.ts';
 import { Feed } from './Chat.tsx';
+import { praise } from '../game/feat.ts';
 import { answers, away, gone, SOON, Standing } from './Online.tsx';
 import { Result, Scoreboard } from './Scoreboard.tsx';
 import { SpinPad } from './SpinPad.tsx';
@@ -11,11 +12,14 @@ import { BODY, other, Touch } from './Touch.tsx';
 import { TOUCH } from '../game/touch.ts';
 
 const WATCHING = '움직이면 내 시점으로 돌아갑니다';
+/** 쿠션을 많이 돌수록 큰 글자로 알린다 */
+const grade = (cushions: number) => Math.min(3, cushions - 2);
 
 /** 버튼이 보이므로 키 이름 없이 알려 준다. */
 function touchHint(v: View, n: NetView): string {
   if (isDance(v.act)) return '세러머니 중';
   if (v.watching) return WATCHING;
+  if (v.board) return '';
   if (v.act === 'beer') return '마시는 중';
   if (v.act === 'chalk') return '초크칠하는 중';
   if (v.match && v.match.winner !== null) {
@@ -36,6 +40,7 @@ function touchHint(v: View, n: NetView): string {
 function hint(v: View, n: NetView): string {
   if (isDance(v.act)) return '세러머니 중  ·  움직이면 그만둡니다';
   if (v.watching) return WATCHING;
+  if (v.board) return `Tab이나 ${WATCHING}`;
   if (v.canTaunt) return `T 세러머니  ·  ${hintFor(v, n)}`;
   return hintFor(v, n);
 }
@@ -60,7 +65,7 @@ function hintFor(v: View, n: NetView): string {
   if (v.moving) return '공이 멈추면 다음 샷을 칠 수 있습니다  ·  Q 초크칠';
   if (v.mode === 'walk') {
     const ball = v.match?.ball === 1 ? '노란 공' : '흰 공';
-    return `${v.near ? 'E 엎드리기' : `${ball} 가까이 걸어가세요`}  ·  Q 초크칠`;
+    return `${v.near ? 'E 엎드리기' : `${ball} 가까이 걸어가세요`}  ·  Q 초크칠  ·  Tab 점수판`;
   }
   if (v.stroke === 'practice') return '연습 스트로크';
   if (v.stroke) return '당겼다가 앞으로 밀어 치세요';
@@ -75,25 +80,26 @@ export function Hud({ view, net, game }: { view: View; net: Net; game: Game }) {
   return (
     <div className="hud">
       {TOUCH && <Touch game={game} view={view} n={n} />}
-      {view.mode === 'walk' && !over && !TOUCH && <i className="dot" />}
-      {match && !over && <Scoreboard match={match} />}
+      {view.mode === 'walk' && !over && !TOUCH && !view.board && <i className="dot" />}
+      {match && !over && !view.board && <Scoreboard match={match} />}
       {over && !isDance(view.act) && <Result match={match} ending={view.online ? n.room?.ending : null}>{view.online && n.room && <Standing room={n.room} />}</Result>}
       {!over && view.online && (n.status !== 'open' || missing || n.maintenance) && (
         <p className="alert" role="alert">{n.status !== 'open' ? '서버와 연결이 끊겼습니다. 다시 연결하는 중입니다.' : missing ? `${missing} 님의 연결이 끊겨 기다리는 중입니다.` : SOON}</p>
       )}
       {view.clock !== null && <p className={`clock ${view.clock <= 10 ? 'hurry' : ''}`}>{view.clock}{view.paused && <small>멈춤</small>}</p>}
       {view.notice && <p className="event" role="status">{view.notice}</p>}
-      {call && !over && !view.moving && !view.notice && !isDance(view.act) && (
+      {call && !over && !view.moving && !view.notice && !view.board && !isDance(view.act) && (
         <div className={`call ${call.tone}`} role="status">
           {call.text}
           {match && <small>{view.finishing ? `${match.players[match.turn].name}: 3쿠션으로 마무리하세요` : `${!view.online && match.turn === view.you ? '내' : match.players[match.turn].name} 차례`}</small>}
         </div>
       )}
+      {view.feat && <p key={view.feat.t} className={`feat g${grade(view.feat.cushions)}`} role="status"><b>{view.feat.cushions}쿠션!</b><span>{praise(view.feat.cushions)}</span></p>}
       <p className="hint">{TOUCH ? touchHint(view, n) : hint(view, n)}</p>
       {view.online && <Feed net={net} n={n} typing={view.typing} done={() => game.setTyping(false)} />}
       {view.stats && <p className="stats">{view.stats}</p>}
       <div className="corner">
-        {speed !== null && (
+        {speed !== null && !view.board && (
           <div className="speed">
             <span>{view.stroke ? '큐 속도' : '방금 샷'} {speed.toFixed(1)} m/s</span>
             <meter min={0} max={CUE.maxSpeed} value={speed} />

@@ -86,6 +86,13 @@ export class Sound {
 
   applause(): void { for (let i = 0; i < 60; i++) this.hit(0, 0.05, 1100 + Math.random() * 1500, 0.09 + Math.random() * 0.08, Math.random() * 1.6 - 0.8, Math.random() * 1.9); }
 
+  /** 멋진 득점: 쿠션을 많이 돌수록 높이 올라가는 짧은 가락과 마지막 화음 */
+  fanfare(cushions: number): void {
+    const scale = [523, 659, 784, 1047, 1319, 1568], top = Math.min(scale.length, cushions) - 1;
+    for (let i = 0; i <= top; i++) this.hit(scale[i], 0.22, scale[i] * 2, 0.34, 0, i * 0.085);
+    for (const [n, pan] of [[top, 0], [top - 1, -0.4], [top - 2, 0.4]]) this.hit(scale[n], 0.9, scale[n] * 2, 0.26, pan, (top + 1) * 0.085);
+  }
+
   /** 몇 사람이 "하하하" 웃는 소리 */
   laugh(): void {
     for (const [pitch, start, pan] of [[210, 0, -0.5], [155, 0.12, 0.4], [270, 0.25, 0.1]]) {

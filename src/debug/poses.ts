@@ -6,7 +6,13 @@ import type { AvatarPose, Body } from '../../shared/protocol.ts';
 import { SETUPS } from '../../shared/setups.ts';
 import { takeStance } from '../game/bridge.ts';
 import { stancePose, standBehind, standingPose, viewOf } from '../game/player.ts';
+import { IDLING, REACTIONS, WATCHING } from '../game/antics.ts';
+import type { Antic } from '../game/antics.ts';
+import { drawBoard } from '../game/board.ts';
 import { Scene } from '../game/scene.ts';
+import { applyShot, newMatch } from '../../shared/rules/match.ts';
+import type { Match } from '../../shared/rules/match.ts';
+import type { GameKind } from '../../shared/setups.ts';
 
 interface Case { name: string; balls: Point[]; yaw: number; height?: number; left?: boolean; body?: Body }
 const deg = Math.PI / 180, T = SETUPS.three.table;
@@ -31,7 +37,21 @@ const FORMS: Case[] = [
 const W = 430, H = 330;
 type V3 = [number, number, number];
 
-export async function draw(sheet: 'places' | 'motion' | 'heights' | 'mine' | 'forms' | 'swap' | 'hands' | 'dances' | 'chalk'): Promise<string> {
+/** 점수판을 인원과 점수를 바꿔 가며 그린다. */
+function boards(): string {
+  const out = Object.assign(document.createElement('canvas'), { width: 2048, height: 1680 }), one = Object.assign(document.createElement('canvas'), { width: 1024, height: 560 }), c = out.getContext('2d')!;
+  const play = (kind: GameKind, names: string[], shots: number, team = false): Match => {
+    let m = newMatch(kind, { finish: true, missPenalty: true }, names.map(name => ({ name, target: 20 })), team);
+    for (let i = 0; i < shots; i++) m = applyShot(m, { scored: i % 3 !== 2, foul: null, cushions: 3, hits: 2, miscue: false }).match;
+    return m;
+  };
+  const list: [Match | null, GameKind][] = [[null, 'three'], [play('three', ['민수', 'AI'], 17), 'three'], [play('four', ['당구왕김학성', '아주긴닉네임을쓰는사람입니다'], 40), 'four'], [play('four', ['가나', '다라', '마바', '사아자차카타'], 32, true), 'four'], [play('three', ['민수', '영희', '철수'], 22), 'three'], [play('four', ['민수', '영희', '철수', '지우개똥벌레'], 62), 'four']];
+  list.forEach(([m, kind], i) => { drawBoard(one.getContext('2d')!, m, kind); c.drawImage(one, i % 2 * 1024, Math.floor(i / 2) * 560); });
+  return out.toDataURL('image/jpeg', 0.85);
+}
+
+export async function draw(sheet: 'places' | 'motion' | 'heights' | 'mine' | 'forms' | 'swap' | 'hands' | 'dances' | 'chalk' | 'crowd' | 'board'): Promise<string> {
+  if (sheet === 'board') return boards();
   const canvas = document.createElement('canvas');
   canvas.style.cssText = `position:fixed;left:0;top:0;width:${W}px;height:${H}px`;
   document.body.append(canvas);
@@ -88,7 +108,26 @@ export async function draw(sheet: 'places' | 'motion' | 'heights' | 'mine' | 'fo
     c.drawImage(canvas, x * W, y * H, W, H);
     c.fillText(`${h}cm ${k.name} ${stand.body} ${stand.bridge}${spot ? ' 상대 ' + spot : ''}`, x * W + 8, y * H + 24);
   };
-  if (sheet === 'dances') {
+  if (sheet === 'crowd') {
+    // 구경꾼의 동작을 앉은 사람과 선 사람에게 하나씩 시켜 0.35초 간격으로 본다
+    const antics = [...new Map(Object.entries({ ...WATCHING, ...IDLING, ...Object.fromEntries(Object.entries(REACTIONS).flatMap(([k, l]) => l.map((a, i) => [k + i, a]))) }).map(([name, a]) => [a as Antic, name]))], w = 200, h = 200, n = 6;
+    out.width = w * n * 4; out.height = Math.ceil(antics.length / 2) * h; c.font = '15px sans-serif'; c.fillStyle = '#fff';
+    canvas.style.width = canvas.style.height = '200px';
+    const crowd = scene.crowd as any;
+    antics.forEach(([antic, name], y) => [0, 2].forEach((who, k) => {
+      if (antic.only === (k ? 'sit' : 'stand')) return;
+      const at = [{ x: -0.95, y: 3.26 }, null, { x: -4.05, y: 1.5 }][who]!, yaw = Math.atan2(-at.y, -at.x * 0.5) + 0.35, low = k ? 0.95 : 0.8, far = 2.1, eye = { x: at.x + Math.cos(yaw) * far, y: at.y + Math.sin(yaw) * far };
+      crowd.doing[who] = { antic, last: null, from: crowd.time, until: crowd.time + 2.6, gaze: null };
+      for (let x = 0; x < n; x++) {
+        for (let t = 0; t < 0.38; t += 1 / 60) scene.updateCrowd(1 / 60, { x: 0.3, y: 0 });
+        scene.setCamera({ ...eye, z: 1.3, yaw: yaw + Math.PI, pitch: -Math.atan2(1.3 - low, far), fov: 50 });
+        scene.render();
+        const col = (y % 2) * 2 * n + k * n + x;
+        c.drawImage(canvas, col * w, Math.floor(y / 2) * h, w, h);
+        if (x === 0) c.fillText(name, col * w + 5, Math.floor(y / 2) * h + 17);
+      }
+    }));
+  } else if (sheet === 'dances') {
     // 세러머니마다 0.6초 간격으로 정면에서 본다. 카메라는 처음 바라보던 쪽에 둔다
     const k = PLACES[0], front = pose(k, null), p = { ...front, yaw: front.yaw + Math.PI, x: front.x - 0.4, fx: front.fx - 0.4 };
     DANCES.forEach((act, y) => {

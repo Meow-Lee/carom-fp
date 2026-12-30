@@ -23,9 +23,12 @@ import type { Situation } from './bot.ts';
 import { callShot } from './call.ts';
 import type { Call } from './call.ts';
 import { CHALK_STROKES, CHALK_TIME } from './chalk.ts';
+import { boardPose } from './board.ts';
 import { CROWD_BLOCKS } from './crowd.ts';
 import { beatsOf, DANCE_TIME, pickDance } from './dance.ts';
 import { DRINK_TIME, GULPS, OPEN_AT } from './drink.ts';
+import { FEAT_TIME, featOf } from './feat.ts';
+import type { Feat } from './feat.ts';
 import { bodiesFor, riseFrom, takeStance } from './bridge.ts';
 import type { Stand } from './bridge.ts';
 import { playerLooks } from './people.ts';
@@ -129,6 +132,10 @@ export interface View {
   watching: boolean;
   /** 뛰어오를 수 있음 */
   canJump: boolean;
+  /** 벽의 점수판을 가까이서 보는 중 */
+  board: boolean;
+  /** 방금 쿠션을 세 번 이상 돌아 득점한 샷 */
+  feat: Feat | null;
   /** 켰을 때만 보이는 성능 정보 */
   stats: string | null;
   settings: Settings;
@@ -200,6 +207,14 @@ export class Game {
   private stage: Pose | null = null;
   /** 비추는 사람이 나인지 */
   private starring = false;
+
+  /** 벽의 점수판을 보는지와, 그쪽으로 다가간 정도 0~1 */
+  private reading = false;
+  private closeup = 0;
+
+  /** 이번 샷이 쿠션을 세 번 이상 돌아 득점하면 그때와, 이미 축하한 것을 화면에서 지울 때(performance.now 기준) */
+  private feat: Feat | null = null;
+  private fete: { feat: Feat; until: number } | null = null;
 
   private at: Point = { x: -2.1, y: -1.5 };
   private yaw = 0.62;
@@ -408,7 +423,8 @@ export class Game {
     this.pending = this.call = this.act = this.lastSpeed = null;
     this.bodies = freshBodies();
     this.quiet = 0;
-    this.mock = this.rivalDance = this.news = this.air = null;
+    this.mock = this.rivalDance = this.news = this.air = this.feat = this.fete = null;
+    this.reading = false;
     this.scene.crowd.clear();
     this.balls = openingBalls(this.kind, 0);
     this.standUp();
@@ -417,7 +433,7 @@ export class Game {
 
   private undo(): void {
     if (!this.before) return;
-    this.playback = this.pending = this.call = null;
+    this.playback = this.pending = this.call = this.feat = this.fete = null;
     this.scene.crowd.clear();
     this.balls = this.before.balls;
     this.bodies = this.before.bodies;
@@ -466,8 +482,9 @@ export class Game {
     const at = this.scene.rivalAt(by), shooter = this.mock?.shooter ?? this.turn, foe = shooter === this.me ? this.at : this.scene.rivalAt(shooter) ?? this.at;
     this.mock = null;
     this.rivalDance = { by, dance, time: 0, watch: at !== null };
+    this.reading = false;
     if (at) this.setStage(at, Math.atan2(foe.y - at.y, foe.x - at.x), false);
-    this.scene.crowd.react('cheer', DANCE_TIME);
+    this.scene.crowd.react('party', DANCE_TIME);
   }
 
   private setClock(ms: number | null, paused: boolean): void {
@@ -531,6 +548,7 @@ export class Game {
       const blown = simulate(this.setup.table, this.from, this.cue, r.shot, true, r.gust);
       this.playback.swap(blown);
       this.balls = blown.final;
+      this.feat = this.fete ? null : featOf(this.kind, blown.events, this.cue);
       this.miscue = !!r.shot.slip;
       if (r.gust) this.scene.crowd.enter(r.gust, this.playback.time, this.setup.table);
     }
@@ -608,7 +626,7 @@ export class Game {
   }
 
   private lookAround(right: number, down: number): void {
-    if (isDance(this.act?.kind) || this.watching || this.route) return;
+    if (isDance(this.act?.kind) || this.watching || this.reading || this.route) return;
     this.yaw -= right;
     this.pitch = Math.max(-1.45, Math.min(1.45, this.pitch - down));
   }
@@ -647,8 +665,8 @@ export class Game {
     if (right || forward) this.route = null;
   }
 
-  /** 서 있는 쪽에서 공을 보고 엎드린다. */
-  lieDown(): void { this.address(); }
+  /** 칠 공이 가까우면 서 있는 쪽에서 그대로 엎드리고, 멀면 공 뒤로 걸어가 엎드린다. */
+  hit(): void { if (this.near) this.address(); else this.goHit(); }
 
   /** 큐 자리를 누르고, 움직이고, 뗀다. height는 큐 자리의 높이(px) */
   cueDown(t: number): void { this.grabCue('shoot', t); }
@@ -665,7 +683,7 @@ export class Game {
   }
 
   /** 테이블을 돌아 공 뒤로 가서, 가까운 목적구를 겨냥해 엎드린다. */
-  goHit(): void {
+  private goHit(): void {
     if (!this.ready || this.mode === 'stance') return;
     const { table } = this.setup, ball = this.balls[this.cue], away = (b: Point) => Math.hypot(b.x - ball.x, b.y - ball.y);
     // 초구는 보통 건너편 빨간 공부터 맞히므로 그쪽을 먼저 본다. 엎드린 뒤 바꿀 수 있다
@@ -684,7 +702,7 @@ export class Game {
   }
 
   private go(stops: Point[], face: (at: Point) => number, then: () => void): void {
-    this.act = null;
+    if (this.act?.kind !== 'chalk') this.act = null; // 초크칠은 걸으면서도 한다
     this.route = { path: new Route([this.at, ...stops], this.setup.table, HURRY), face, then };
   }
 
@@ -726,7 +744,7 @@ export class Game {
   }
 
   rise(): void { this.standUp(); }
-  /** 제자리나 걷는 중에 뛰어오른다. */
+  /** 제자리나 걷는 중에 뛰어오른다. 저절로 걸어가는 중에도 된다. */
   jump(): void { if (this.canJump) this.air = { up: 0, speed: LEAP }; }
   chalkUp(): void { this.begin('chalk'); }
   taunt(): void { this.startTaunt(); }
@@ -756,6 +774,7 @@ export class Game {
     if (e.code === 'KeyT') this.startTaunt();
     if (e.code === 'KeyQ') this.begin('chalk');
     if (e.code === 'Space') this.jump();
+    if (e.code === 'Tab') this.toggleBoard();
     if (e.code === 'Digit1' || e.code === 'Numpad1') this.takeBeer();
     if (e.code === 'KeyF') { this.statsOn = !this.statsOn; this.stats = null; this.counted = { frames: 0, since: performance.now() }; }
     if (this.match) {
@@ -780,7 +799,13 @@ export class Game {
     return this.ready && Math.hypot(ball.x - this.at.x, ball.y - this.at.y) <= REACH;
   }
 
-  private get canJump(): boolean { return this.playing && this.mode === 'walk' && this.crouch === 0 && !this.air && !this.route && !isDance(this.act?.kind); }
+  private get canJump(): boolean { return this.playing && this.mode === 'walk' && this.crouch === 0 && !this.air && !this.reading && !isDance(this.act?.kind); }
+
+  /** 벽의 점수판을 가까이서 보거나 그만 본다. 움직여도 돌아온다. */
+  toggleBoard(): void {
+    if (this.reading) this.reading = false;
+    else if (this.playing && this.mode === 'walk' && this.crouch === 0 && !this.route && !isDance(this.act?.kind)) this.reading = true;
+  }
 
   private get thirsty(): boolean { return canDrink(this.bodies[this.me]) && (this.match?.winner ?? null) === null; }
 
@@ -789,6 +814,7 @@ export class Game {
     const ball = this.balls[this.cue];
     if (aim === undefined ? !this.near : !this.ready) return;
     this.mode = 'stance';
+    this.reading = false;
     this.act = null;
     this.call = null;
     this.stancePoint = ball;
@@ -847,7 +873,8 @@ export class Game {
       result = simulate(table, this.balls, this.cue, shot, true, gust);
       this.scene.crowd.enter(gust, 0, table);
     }
-    this.mock = null;
+    this.mock = this.fete = null;
+    this.feat = featOf(this.kind, result.events, this.cue);
     this.miscue = result.events[0]?.type === 'miscue';
     this.lastSpeed = speed;
     this.call = null;
@@ -900,7 +927,10 @@ export class Game {
     if (this.match && foul) this.mock = { shooter, until: performance.now() + TAUNT.window * 1000 };
     const dance = this.bot && foul && shooter === this.me ? this.bot.tease() : null;
     if (dance) this.teased(this.bot!.seat, dance);
-    if (!j.scored && !foul) return;
+    // 쿠션을 세 번 이상 돈 득점은 공이 맞은 순간에 이미 축하했다
+    if (j.scored && this.fete) return;
+    // 두 공을 다 맞히고도 쿠션이 모자란 것은 아까운 샷이다
+    if (!j.scored && !foul) { if (j.hits === 2) crowd.react('sigh', 1.8); return; }
     crowd.react(j.scored ? 'clap' : 'laugh');
     if (j.scored) this.sound.applause(); else this.sound.laugh();
   }
@@ -912,6 +942,8 @@ export class Game {
 
   private startTaunt(): void {
     if (!this.mockable || this.crouch > 0) return;
+    this.route = null;
+    this.reading = false;
     const dance = pickDance(this.danced);
     if (this.online && !this.online.net.send({ type: 'taunt', dance })) return;
     this.danced = dance;
@@ -923,7 +955,7 @@ export class Game {
     this.pitch = -0.1;
     this.setStage(this.at, this.yaw, true);
     this.begin(dance);
-    this.scene.crowd.react('cheer', DANCE_TIME);
+    this.scene.crowd.react('party', DANCE_TIME);
   }
 
   /** 춤추는 사람을 정면에서 비출 카메라를 놓는다. */
@@ -951,11 +983,19 @@ export class Game {
     return this.outside > 0 && this.stage ? blendPose(eye, this.stage, this.outside) : eye;
   }
 
+  /** 점수판을 보는 동안 카메라를 그 앞으로 옮긴다. */
+  private readBoard(dt: number, eye: Pose): Pose {
+    this.closeup = Math.max(0, Math.min(1, this.closeup + (this.reading ? dt : -dt) / 0.45));
+    this.scene.setBoard(this.match, this.kind);
+    const aspect = this.canvas.clientWidth / Math.max(1, this.canvas.clientHeight);
+    return this.closeup > 0 ? blendPose(eye, boardPose(aspect, TOUCH && aspect > 1 ? 0.41 : 0), this.closeup) : eye;
+  }
+
   private beat(dance: Dance, from: number, to: number): void { for (const b of beatsOf(dance)) if (b.t > from && b.t <= to) this.sound.dance(b.sound); }
 
-  /** 서 있을 때만 한다. 걷거나 공을 보면서도 할 수 있다. */
+  /** 서 있을 때만 한다. 걷거나 공을 보면서도 할 수 있고, 초크칠은 저절로 걸어가는 중에도 된다. */
   private begin(kind: Act): void {
-    if (this.mode === 'walk' && !this.act && !this.route) this.act = { kind, time: 0 };
+    if (this.mode === 'walk' && !this.act && (kind === 'chalk' || !this.route)) this.act = { kind, time: 0 };
   }
 
   private takeBeer(): void {
@@ -1023,7 +1063,7 @@ export class Game {
 
     const goal = viewOf(this.stand?.body ?? 'stand', this.left), ease = Math.min(1, dt * 7);
     for (const k of ['up', 'back', 'fov', 'roll'] as const) this.sight[k] += (goal[k] - this.sight[k]) * ease;
-    const pose = this.pose(), view = this.playDance(dt, pose);
+    const pose = this.pose(), view = this.readBoard(dt, this.playDance(dt, pose));
     // 온라인에서는 다른 탭에 다녀온 시간만큼 건너뛰어 상대와 맞춘다
     if (this.playback) this.play(this.online ? gap / 1000 : dt, pose);
     this.scene.setCamera(view);
@@ -1078,15 +1118,17 @@ export class Game {
     if (isDance(this.act?.kind) && (forward || right)) this.act = null;
     // 걷던 중에 시작됐을 수도 있으므로 처음 1초 동안은 움직여도 계속 비춘다
     if (this.rivalDance && this.rivalDance.time > 1 && (forward || right || this.route || this.act)) this.rivalDance.watch = false;
+    if (forward || right || this.route) this.reading = false;
     if (this.mode === 'stance') this.followAim(Math.min(1, dt * 7));
     if (this.nudging && this.mode === 'stance') this.turnAim(this.nudging * NUDGE * dt, 0);
     if (this.route) {
       const { path, face, then } = this.route;
-      this.at = path.step(dt);
+      if (!path.done) this.at = path.step(dt);
       const to = face(this.at), k = Math.min(1, dt * 6);
       this.yaw += Math.atan2(Math.sin(to - this.yaw), Math.cos(to - this.yaw)) * k;
       this.pitch += (-0.42 - this.pitch) * k;
-      if (path.done) { this.route = null; then(); }
+      // 뛰어올랐으면 내려오고, 초크칠하던 중이면 마저 한 뒤에 엎드린다
+      if (path.done && !this.air && !this.act) { this.route = null; then(); }
     } else if (this.mode === 'walk') {
       this.at = walk(this.at, this.yaw, forward, right, dt, this.setup.table, [BENCH, FRIDGE, ...CROWD_BLOCKS]);
     } else if ((forward || right) && !this.stroke.kind && !this.playback) {
@@ -1115,7 +1157,17 @@ export class Game {
       this.sound.event(e, (dx * Math.sin(ear.yaw) - dy * Math.cos(ear.yaw)) / Math.max(1, distance) * 0.8, distance);
     }
     for (let i = 0; i < this.balls.length; i++) this.scene.setBall(i, p.ball(i), dt);
+    if (this.feat && p.time >= this.feat.t) this.celebrate(this.feat);
     if (p.done) { this.playback = null; this.settle(); this.placeBalls(); }
+  }
+
+  /** 쿠션을 세 번 이상 돌아 두 번째 공을 맞힌 순간 글자를 띄우고 소리를 낸다. */
+  private celebrate(feat: Feat): void {
+    this.feat = null;
+    this.fete = { feat, until: performance.now() + FEAT_TIME * 1000 };
+    this.scene.crowd.react('wow', 3.2);
+    this.sound.fanfare(feat.cushions);
+    this.sound.applause();
   }
 
   /** 겨냥한 방향으로 곧게 갔을 때 큐볼이 처음 닿는 자리 */
@@ -1151,7 +1203,7 @@ export class Game {
       match: this.match, finishing: this.match !== null && this.match.winner === null && needsFinish(this.match), call: this.call,
       notice: this.notice(), canTaunt: this.mockable, canJump: this.canJump,
       opening: this.canRetarget, watching: this.watching,
-      typing: this.typing,
+      typing: this.typing, board: this.reading, feat: this.fete && performance.now() < this.fete.until ? this.fete.feat : null,
       software: this.scene.software, stats: this.stats, settings: this.settings,
     };
   }
