@@ -1,0 +1,51 @@
+// scripts/check-venues.ts가 여는 화면: 장소를 여러 자리에서 그려 보고, 그리는 데 드는 양을 잰다.
+import { SETUPS } from '../../shared/setups.ts';
+import type { Pose } from '../game/player.ts';
+import { Scene } from '../game/scene.ts';
+import type { Venue } from '../game/venue.ts';
+
+const VIEWS: Record<string, Pose> = {
+  start: { x: -2.1, y: -1.5, z: 1.59, yaw: 0.62, pitch: -0.3, fov: 65 },
+  back: { x: 1.6, y: 2.3, z: 1.59, yaw: -2.1, pitch: -0.12, fov: 65 },
+  left: { x: 3.2, y: -1.7, z: 1.59, yaw: 2.75, pitch: -0.1, fov: 65 },
+  right: { x: -3.4, y: 1.9, z: 1.59, yaw: -0.5, pitch: -0.12, fov: 65 },
+  stance: { x: -1.45, y: -0.25, z: 1.02, yaw: 0.2, pitch: -0.13, fov: 50 },
+  edge: { x: 0.4, y: -3.1, z: 1.59, yaw: -1.9, pitch: -0.15, fov: 65 },
+};
+
+let scene: Scene | null = null;
+async function open(venue: Venue, w: number, h: number): Promise<Scene> {
+  const canvas = document.createElement('canvas');
+  canvas.style.cssText = `position:fixed;left:0;top:0;width:${w}px;height:${h}px`;
+  document.body.append(canvas);
+  scene = new Scene(canvas);
+  scene.setTable(SETUPS.three);
+  SETUPS.three.balls.forEach((b, i) => scene!.setBall(i, { ...b, wx: 0, wy: 0, wz: 0 }, 0));
+  scene.hideCue();
+  scene.setBoard(null, 'three');
+  while (!(scene as any).people) await new Promise(ok => setTimeout(ok, 50));
+  await scene.setVenue(venue);
+  for (let i = 0; i < 60; i++) scene.updateCrowd(1 / 30, { x: 0, y: 0 });
+  return scene;
+}
+
+export async function shots(venue: Venue, names: string[], w: number, h: number): Promise<string[]> {
+  const s = await open(venue, w, h);
+  return names.map(n => { s.setCamera(VIEWS[n]); s.render(); s.setCamera(VIEWS[n]); s.render(); return (s as any).renderer.domElement.toDataURL('image/jpeg', 0.9); });
+}
+
+/** 그림이 다 그려질 때까지 기다리며 한 장에 걸리는 시간(ms)을 잰다. 화면 주사율에 묶이지 않는다. */
+export async function cost(venue: Venue, w: number, h: number) {
+  const s = await open(venue, w, h), gl = (s as any).renderer.getContext() as WebGL2RenderingContext, px = new Uint8Array(4), times: number[] = [];
+  let worst = { calls: 0, triangles: 0, textures: 0 };
+  for (const v of Object.values(VIEWS)) for (let i = 0; i < 25; i++) {
+    s.setCamera({ ...v, yaw: v.yaw + i * 0.002 });
+    (s as any).renderer.shadowMap.needsUpdate = true;
+    const from = performance.now();
+    s.render(); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    if (i > 4) times.push(performance.now() - from);
+    if (s.cost.calls > worst.calls) worst = s.cost;
+  }
+  times.sort((a, b) => a - b);
+  return { ms: times[times.length >> 1], slow: times[Math.floor(times.length * 0.95)], ...worst, gpu: s.gpu };
+}

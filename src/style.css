@@ -169,8 +169,8 @@ i.none { display: inline-block; width: 0; }
 .touch .hud .ring .jump { right: 94px; bottom: 0; width: 60px; height: 60px; font-size: 15px; }
 .touch .hud .ring .chalk { right: 164px; bottom: 0; width: 56px; height: 56px; }
 .touch .hud .ring .taunt { right: 8px; bottom: 94px; width: 60px; height: 60px; background: #a8552a; }
-.ring .beer { right: 86px; bottom: 66px; } .ring .fourth { right: 146px; bottom: 64px; }
-.ring .reset { right: 86px; bottom: 124px; } .ring .board { right: 146px; bottom: 124px; }
+.ring .beer { right: 86px; bottom: 66px; } .ring .board { right: 146px; bottom: 64px; }
+.ring .chat { right: 86px; bottom: 124px; }
 .touch .hud .ring .lit { background: #2f7d57; }
 .touch .hud .ring button:disabled { color: #eceae466; background: #10131670; border-color: #ffffff1c; }
 @media (max-width: 355px) { .ring { transform: scale(0.84); } }
@@ -215,7 +215,11 @@ i.none { display: inline-block; width: 0; }
 .touch .feat { top: 20%; } .touch .feat b { font-size: 48px; } .touch .feat span { font-size: 18px; } .touch .feat.g2 b { font-size: 56px; } .touch .feat.g3 b { font-size: 64px; }
 .touch .hud:has(.cue) .corner { right: calc(var(--r) + 104px); }
 .touch .hud .spin { width: 112px; }
-.touch .spin svg { display: block; pointer-events: auto; touch-action: none; }
+.touch .spin { position: relative; }
+.touch .spin > svg { display: block; pointer-events: auto; touch-action: none; }
+/* 손가락에 가리지 않게 누르는 동안 위쪽에 크게 보여 준다 */
+.loupe { position: absolute; left: 50%; bottom: calc(100% + 14px); width: 132px; padding: 10px; line-height: 1.35; white-space: nowrap; transform: translateX(-50%); border-radius: 12px; background: #101316e0; font-size: 14px; font-weight: 600; pointer-events: none; z-index: 1; }
+.loupe svg { display: block; margin-bottom: 6px; }
 .touch .speed meter { width: 90px; }
 .touch .feed { left: var(--l); top: 58px; bottom: auto; width: 34vw; }
 .touch .feed .line { padding: 2px 8px; }
@@ -249,7 +253,7 @@ i.none { display: inline-block; width: 0; }
   .touch .pads.stance button { font-size: 16px; }
   .pads.stance .p1 { grid-row: 2; grid-column: 1; } .pads.stance .p2 { grid-row: 2; grid-column: 2; }
   .pads.stance .p3 { grid-row: 3; grid-column: 1; } .pads.stance .p4 { grid-row: 3; grid-column: 2; }
-  .pads.stance .up { grid-row: 1; } .pads.stance .up.p3 { grid-column: 2; }
+  .pads.stance .up { grid-row: 1; }
   .pads.over { bottom: 12px; }
   .cue { top: auto; height: min(42vh, 320px); }
   /* 속도와 취기는 큐 자리 위로 옮긴다 */

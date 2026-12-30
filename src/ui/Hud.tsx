@@ -15,6 +15,9 @@ const WATCHING = '움직이면 내 시점으로 돌아갑니다';
 /** 쿠션을 많이 돌수록 큰 글자로 알린다 */
 const grade = (cushions: number) => Math.min(3, cushions - 2);
 
+/** 예상 경로는 세기에 따라 달라지므로 기준을 알려 준다 */
+const paceHint = (pace: number) => `예상 경로: ${pace.toFixed(1)} m/s로 칠 때`;
+
 /** 버튼이 보이므로 키 이름 없이 알려 준다. */
 function touchHint(v: View, n: NetView): string {
   if (isDance(v.act)) return '세러머니 중';
@@ -34,7 +37,7 @@ function touchHint(v: View, n: NetView): string {
   if (v.match && v.match.turn !== v.you) return v.online ? `${v.match.players[v.match.turn].name} 님이 칠 차례입니다` : 'AI가 칠 차례입니다';
   if (v.going) return '';
   if (v.mode === 'walk') return `${v.match?.ball === 1 ? '노란 공' : '흰 공'}을 칠 차례입니다`;
-  return v.stroke ? '위로 밀면 칩니다. 떼면 그만둡니다' : '화면을 밀어 겨냥하고, 오른쪽에서 당겼다가 밀어 치세요';
+  return `${v.stroke ? '위로 밀면 칩니다. 떼면 그만둡니다' : '화면을 밀어 겨냥하고, 오른쪽에서 당겼다가 밀어 치세요'}${v.pace === null ? '' : `\n${paceHint(v.pace)}`}`;
 }
 
 function hint(v: View, n: NetView): string {
@@ -69,7 +72,7 @@ function hintFor(v: View, n: NetView): string {
   }
   if (v.stroke === 'practice') return '연습 스트로크';
   if (v.stroke) return '당겼다가 앞으로 밀어 치세요';
-  return `왼쪽 버튼을 누른 채 당겼다 밀기  ·  WASD 당점${v.opening ? '  ·  B 다른 빨간 공 겨냥' : ''}  ·  X ${other(v)}${v.nextBody ? `  ·  V ${BODY[v.nextBody]}` : ''}  ·  E 일어나기`;
+  return `왼쪽 버튼을 누른 채 당겼다 밀기  ·  WASD 당점${v.opening ? '  ·  B 다른 빨간 공 겨냥' : ''}  ·  X ${other(v)}${v.nextBody ? `  ·  V ${BODY[v.nextBody]}` : ''}  ·  E 일어나기${v.online ? '' : v.pace === null ? '\nG 예상 경로 보기' : `\n${paceHint(v.pace)}  ·  G 감추기`}`;
 }
 
 export function Hud({ view, net, game }: { view: View; net: Net; game: Game }) {
@@ -106,8 +109,7 @@ export function Hud({ view, net, game }: { view: View; net: Net; game: Game }) {
           </div>
         )}
         {!over && view.drunk > 0 && <span>취기 {view.drunk}초</span>}
-        {view.mode === 'stance' && <SpinPad side={view.side} top={view.top} lift={view.lift} pick={TOUCH ? (side, top) => game.setTip(side, top) : undefined} />}
-        {view.canUndo && !view.stroke && !TOUCH && <small>Z 되돌리기 · R 처음 배치</small>}
+        {view.mode === 'stance' && <SpinPad side={view.side} top={view.top} lift={view.lift} game={TOUCH ? game : undefined} />}
       </div>
     </div>
   );

@@ -2,14 +2,15 @@
 // 사용: node scripts/check-extras.ts [스크린샷 폴더]
 import { startApp } from '../server/app.ts';
 import { until, withBrowser } from './browser.ts';
+import { phone } from './phone.ts';
 import { checklist, user, wait } from './user.ts';
 
 const shots = process.argv[2];
-const { expect, finish } = checklist(75);
+const { expect, finish } = checklist(230);
 const app = await startApp({ port: 0, host: '127.0.0.1', dev: true, db: ':memory:' });
 
 const drinking = withBrowser('chrome', '1600,1000', async page => {
-  const { run, errors } = page, { text, sees, hold, turn, capture, fps, open, enter, stroke } = user(page, shots);
+  const { run, errors } = page, { text, hold, turn, capture, fps, open, enter } = user(page, shots);
   const blur = (): Promise<string> => run(`document.querySelector('canvas').style.filter`);
   await open(app.url, { kind: 'three' });
   await capture('extras-menu');
@@ -36,66 +37,18 @@ const drinking = withBrowser('chrome', '1600,1000', async page => {
   await until(async () => (await blur()) === '');
   expect(true, '흐려졌다가 다시 또렷해진다');
 
-  // 초크: 거르고 회전을 주면 삑사리가 나고, 칠하면 다시 안전하다
-  await open(app.url, { kind: 'three' });
-  await run('Math.random = () => 0.05');
-  await enter();
-  await hold('KeyW', 700);
-  const said: string[] = [];
-  for (let i = 0; i < 4; i++) {
-    await sees('E 엎드리기').catch(async e => { console.error(i, await text()); await capture('chalk-lost'); throw e; });
-    await hold('KeyE');
-    await wait(550);
-    await turn(i % 2 ? -1400 : 1400); // 공이 멀리 가지 않게 옆으로 친다
-    await hold('KeyD', 1100);
-    if (i === 3) { await capture('chalk-low'); expect(!/확률|%|초크칠하세요/.test(await text()), `초크 상태는 알려 주지 않는다: ${await text()}`); }
-    await stroke(4);
-    said.push((await text()).includes('삑사리!') ? '삑사리' : '정상');
-  }
-  await sees('E 엎드리기');
-  expect(said.slice(0, 2).join() === '정상,정상' && said[3] === '삑사리', `초크칠을 거르고 회전을 줌: ${said}`);
-  await hold('KeyQ');
-  await wait(2400);
-  await hold('KeyE'); await wait(550); await turn(1400); await hold('KeyD', 1100); await stroke(4);
-  expect(!(await text()).includes('삑사리!'), `초크칠한 뒤: ${await text()}`);
-  expect(true, '초크칠하면 다시 안전하다');
   for (const e of errors) console.error(e);
   expect(errors.length === 0, '오류 없음');
 });
 
 const party = withBrowser('edge', '1600,1000', async page => {
   const { run, errors } = page, { text, sees, hold, turn, capture, fps, open, enter, stroke } = user(page, shots);
-  // 난입: 늘 뽑히도록 작은 난수만 주고 네 번째 샷을 본다
   await open(app.url, { kind: 'three' });
-  await run(`{ const r = Math.random; Math.random = () => r() * 0.079; }`);
   await enter();
   await turn(-350, -60);
   await wait(300);
   await capture('crowd');
   console.log(`구경꾼이 보일 때 초당 ${await fps()}장`);
-  await turn(350, 60);
-  await hold('KeyW', 700);
-  for (let i = 0; i < 4; i++) {
-    await hold('KeyE');
-    await wait(550);
-    await stroke(i < 3 ? 15 : 55);
-    console.log(`  ${i + 1}번째: ${await text()}`);
-    if (i < 3) { await hold('KeyZ'); await wait(100); }
-  }
-  await wait(500); // 친 뒤 저절로 일어난다
-  await turn(-150);
-  // 약하게 나가 구경꾼이 닿을 공이 없으면 난입하지 않는다. 그때는 되돌리고 다시 친다
-  for (let i = 0; !await sees('난입!').then(() => true, () => false); i++) {
-    console.log(`  난입하지 않음: ${await text()}`);
-    if (i === 2) { await capture('raid-missing'); throw new Error('세 번 쳐도 난입하지 않는다'); }
-    await turn(150);
-    await hold('KeyZ'); await wait(100); await hold('KeyE'); await wait(550); await stroke(55); await wait(500); await turn(-150);
-  }
-  await wait(450);
-  await capture('raid');
-  await wait(900);
-  await capture('raid-after');
-  expect(true, '구경꾼이 난입해 분다');
 
   // 세러머니: 공이 없는 쪽으로 약하게 쳐서 아무 공도 맞히지 않으면 AI가 춘다. 내가 추는 것은 check-party.ts가 본다
   await open(app.url, { mode: 'ai', kind: 'three' });
@@ -114,5 +67,57 @@ const party = withBrowser('edge', '1600,1000', async page => {
   expect(errors.length === 0, '오류 없음');
 });
 await Promise.all([drinking, party]);
+
+// 여러 번 쳐야 하는 것은 휴대폰으로 본다. '공치기'가 공까지 데려다주므로 AI와 번갈아 쳐도 공을 찾아 걷지 않아도 된다
+const chalk = withBrowser('chrome', '1000,800', async page => {
+  const p = await phone(page, 844, 390, shots), said: string[] = [];
+  /** 회전을 끝까지 주고 공이 없는 옆으로 약하게 친다 */
+  const shoot = async () => {
+    await until(() => page.run(`!!(${p.button('공치기')})`), 60).catch(async e => { console.error(said, await p.text()); await p.capture('chalk-lost'); throw e; });
+    await p.tap('공치기'); await p.sees('일어나기', 10); await wait(600);
+    await p.swipe(200, 200, 330, 0, 8);
+    const b = await p.box(`document.querySelector('.spin svg')`);
+    await p.swipe(b.x + b.w / 2, b.y + b.h / 2, 120, 0);
+    if (said.length === 3) expect(!/확률|%|초크칠하세요/.test(await p.text()), `초크 상태는 알려 주지 않는다: ${await p.text()}`);
+    await p.shoot(7);
+    if (!/방금 샷/.test(await p.text())) throw new Error(`큐가 공에 닿지 않았다: ${await p.text()}`);
+    const result = (await p.text()).includes('삑사리!') ? '삑사리' : '정상';
+    return result;
+  };
+  await p.open(app.url, { kind: 'three', level: 'easy' });
+  // 네 번째 샷에서는 삑사리가 나고(0.167보다 작다) 난입은 하지 않는(0.08보다 크다) 난수. 샷의 난수는 앞 사람이 칠 때 미리 뽑는다
+  await page.run('{ const r = Math.random; Math.random = () => 0.1 + r() * 0.04; }');
+  await p.tap('대결 시작');
+  for (let i = 0; i < 4; i++) said.push(await shoot());
+  expect(said.slice(0, 2).join() === '정상,정상' && said[3] === '삑사리', `초크칠을 거르고 회전을 줌: ${said}`);
+  await until(() => page.run(`!!(${p.button('공치기')})`), 60);
+  await p.tap('초크칠'); await p.sees('초크칠하는 중'); await wait(2400);
+  expect(await shoot() === '정상', '초크칠하면 다시 안전하다');
+  for (const e of page.errors) console.error(e);
+  expect(page.errors.length === 0, '오류 없음');
+});
+const raid = withBrowser('edge', '1000,800', async page => {
+  const p = await phone(page, 844, 390, shots);
+  await p.open(app.url, { kind: 'three', level: 'easy' });
+  await p.tap('대결 시작');
+  // 난입이 자주 뽑히게 한다. 앞의 세 샷에는 나오지 않고, AI의 샷에도 나올 수 있어 경기 내내 지켜본다
+  await page.run('{ const r = Math.random; Math.random = () => r() < 0.7 ? r() * 0.079 : r(); }');
+  let came = false, over = false;
+  const watching = p.sees('난입!', 110).then(() => { came = true; }, () => {}).finally(() => { over = true; });
+  while (!over) {
+    if (!await page.run(`!!(${p.button('공치기')})`)) { await wait(100); continue; }
+    await p.tap('공치기');
+    if (!await p.sees('일어나기', 10).then(() => true, () => false)) continue;
+    await wait(600);
+    await p.shoot(14);
+  }
+  await watching;
+  await wait(450); await p.capture('raid');
+  await wait(900); await p.capture('raid-after');
+  expect(came, '구경꾼이 난입해 분다');
+  for (const e of page.errors) console.error(e);
+  expect(page.errors.length === 0, '오류 없음');
+});
+await Promise.all([chalk, raid]);
 await app.close();
 finish();

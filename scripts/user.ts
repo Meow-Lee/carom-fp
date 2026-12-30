@@ -97,7 +97,7 @@ export function user({ send, run }: Page, shots?: string) {
       await u.models();
     },
     models: async () => {
-      await until(() => run(`performance.getEntriesByType('resource').filter(r => r.name.endsWith('.glb') && r.responseEnd > 0).length >= 8`), 20);
+      await until(() => run(`performance.getEntriesByType('resource').filter(r => /models\\/\\w+\\.glb$/.test(r.name) && r.responseEnd > 0).length >= 8`), 20);
       await wait(500);
     },
     enter: () => run(`document.querySelector('.menu button[type=submit]').click()`),

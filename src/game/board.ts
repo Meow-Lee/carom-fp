@@ -83,7 +83,6 @@ export function drawBoard(c: CanvasRenderingContext2D, match: Match | null, kind
   c.fillStyle = '#1b2024'; c.fillRect(0, 0, w, 74);
   write(SETUPS[kind].name, 28, 39, 38, LED.text, 260, 'left');
   if (!match) {
-    write('연습 중', w - 28, 39, 34, LED.now, 300, 'right');
     write('경기를 시작하면 점수가 나옵니다', w / 2, h / 2 + 34, 44, LED.dim, w - 80);
     return;
   }

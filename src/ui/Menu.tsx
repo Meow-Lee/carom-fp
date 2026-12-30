@@ -10,6 +10,7 @@ import type { Net } from '../game/net.ts';
 import { MAX_PLAYERS } from '../../shared/rules/match.ts';
 import type { Level } from '../game/brain.ts';
 import type { Settings } from '../game/settings.ts';
+import { VENUE_NAMES } from '../game/venue.ts';
 import { Choice, NumberField, Slider } from './fields.tsx';
 import { Feedback } from './Feedback.tsx';
 import { Online } from './Online.tsx';
@@ -24,10 +25,10 @@ export function Menu({ game, net, view }: { game: Game; net: Net; view: View }) 
     setMessage('브라우저가 아직 마우스를 넘겨주지 않았습니다. 1~2초 뒤 다시 눌러 주세요.');
   });
   const submit = () => {
-    if (settings.mode === 'ai' && (!match || match.winner !== null)) game.newMatch();
+    if (!match || match.winner !== null) game.newMatch();
     void start();
   };
-  const label = settings.mode === 'practice' ? '연습 시작' : !match ? '대결 시작' : match.winner === null ? '이어서 하기' : '다시 대결';
+  const label = !match ? '대결 시작' : match.winner === null ? '이어서 하기' : '다시 대결';
 
   return (
     <div className="menu">
@@ -46,6 +47,7 @@ export function Menu({ game, net, view }: { game: Game; net: Net; view: View }) 
       </form>
       )}
       {message && <p role="alert">{message}</p>}
+      <Choice label="장소" value={settings.venue} options={VENUE_NAMES} onChange={venue => game.change({ venue })} />
       <Choice label="화질" value={settings.quality} options={{ auto: '자동', high: '높음', low: '낮음' }} onChange={quality => game.change({ quality })} />
       {TOUCH && CAN_FILL && <Choice label="전체 화면 방향" value={settings.turn} options={{ free: '휴대폰대로', landscape: '가로', portrait: '세로' }} onChange={turn => game.change({ turn })} />}
       <Slider label="소리" min={0} max={1} value={settings.volume} onChange={volume => game.change({ volume })} />
@@ -62,8 +64,9 @@ function Gestures() {
         <dt>왼쪽 원</dt><dd>밀어서 걷기. 여러 쪽에서 공을 볼 수 있습니다</dd>
         <dt>공치기</dt><dd>공이 가까우면 서 있는 쪽에서 엎드리고, 멀면 공 뒤로 걸어가 엎드리기</dd>
         <dt>오른쪽 큐 자리</dt><dd>아래로 당겼다가 위로 밀어 치기. 빨리 밀수록 셉니다</dd>
-        <dt>공 그림</dt><dd>끌어서 당점 옮기기, 두 번 누르면 가운데</dd>
+        <dt>공 그림</dt><dd>아무 데나 잡고 밀어서 당점 옮기기, 두 번 누르면 가운데</dd>
         <dt>◀ ▶</dt><dd>누르고 있으면 아주 조금씩 겨냥</dd>
+        <dt>예상 경로</dt><dd>AI 대전에서 엎드려, 내 공이 갈 길을 보거나 감추기</dd>
         <dt>공 바꾸기</dt><dd>4구 초구에서 먼저 맞힐 빨간 공 바꾸기</dd>
         <dt>왼손으로</dt><dd>이번 샷만 손을 바꿔 치기</dd>
         <dt>걸터앉기</dt><dd>자리가 되면 앉거나 다리를 걸치고 치기</dd>
@@ -90,7 +93,7 @@ function Keys() {
         <dt>오른쪽 버튼</dt><dd>공을 치지 않는 연습 스트로크</dd>
         <dt>Shift · 휠</dt><dd>세밀하게 겨냥 · 상체 높이</dd>
         <dt>C · F</dt><dd>당점 가운데로 · 성능 표시</dd>
-        <dt>G · Z · R</dt><dd>연습: 조준선 · 되돌리기 · 처음 배치</dd>
+        <dt>G</dt><dd>AI 대전: 예상 경로를 켜고 끄기</dd>
         <dt>R</dt><dd>경기가 끝난 뒤 다시 대결</dd>
         <dt>Tab</dt><dd>벽의 점수판을 가까이서 보기</dd>
         <dt>Esc</dt><dd>메뉴</dd>
@@ -108,21 +111,26 @@ function SlowNotice() {
 }
 
 export function ModeChoice({ value, change }: { value: Settings['mode']; change: (p: Partial<Settings>) => void }) {
-  return <Choice label="방식" value={value} options={{ practice: '혼자 연습', ai: 'AI 상대', online: '온라인' }} onChange={mode => change({ mode })} />;
+  return <Choice label="방식" value={value} options={{ ai: 'AI 대전', online: '온라인' }} onChange={mode => change({ mode })} />;
 }
 
 const LEVEL_NAMES: Record<Level, string> = { easy: '쉬움', normal: '보통', hard: '어려움' };
 
 function Setup({ settings, change }: { settings: Settings; change: (p: Partial<Settings>) => void }) {
-  const { mode, kind, rules, level } = settings;
+  const { mode, kind, rules, level, guide } = settings;
   return (
     <>
       <ModeChoice value={mode} change={change} />
       <Choice label="종목" value={kind} options={{ three: SETUPS.three.name, four: SETUPS.four.name }} onChange={kind => change({ kind })} />
-      {mode === 'ai' && <Choice label="AI 실력" value={level} options={LEVEL_NAMES} onChange={level => change({ level })} />}
-      <BodyFields settings={settings} kind={kind} target={mode === 'ai'} change={change} />
+      <Choice label="AI 실력" value={level} options={LEVEL_NAMES} onChange={level => change({ level })} />
+      <BodyFields settings={settings} kind={kind} target change={change} />
       <small>키에 맞춰 눈높이가 바뀝니다. 공의 움직임은 같습니다.</small>
-      {mode === 'ai' && kind === 'four' && <FourRules rules={rules} change={change} />}
+      <fieldset>
+        <legend>도움</legend>
+        <label><input type="checkbox" checked={guide} onChange={e => change({ guide: e.target.checked })} />예상 경로 보기</label>
+        <small>엎드려 겨냥하면 내 공이 갈 길을 점선으로 보여 줍니다. 온라인에서는 쓸 수 없습니다.</small>
+      </fieldset>
+      {kind === 'four' && <FourRules rules={rules} change={change} />}
     </>
   );
 }

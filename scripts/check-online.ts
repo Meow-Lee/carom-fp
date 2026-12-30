@@ -53,6 +53,8 @@ await withBrowser('chrome', '1280,900', host => withBrowser('edge', '1280,900', 
   await b.capture('guest-sees-walk');
   await a.hold('KeyE', 30);
   await wait(700);
+  await a.hold('KeyG'); await wait(300);
+  expect(!(await a.text()).includes('예상 경로'), '온라인에서는 G를 눌러도 예상 경로가 나오지 않는다');
   await a.stroke(25, async () => { await wait(500); await b.capture('guest-sees-aim'); });
   await wait(500);
   expect((await a.text()).includes('공이 멈추면') && (await b.text()).includes('공이 멈추면'), '한쪽이 치면 양쪽에서 공이 구른다');

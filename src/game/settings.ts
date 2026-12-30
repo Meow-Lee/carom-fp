@@ -4,9 +4,11 @@ import type { GameKind } from '../../shared/setups.ts';
 import { LEVELS } from './brain.ts';
 import type { Level } from './brain.ts';
 import { clampHeight, HEIGHT } from './player.ts';
+import { VENUES } from './venue.ts';
+import type { Venue } from './venue.ts';
 
 export interface Settings {
-  mode: 'practice' | 'ai' | 'online';
+  mode: 'ai' | 'online';
   kind: GameKind;
   /** 키(cm). 시점에만 쓰고 공의 움직임에는 영향이 없다. */
   height: number;
@@ -26,6 +28,9 @@ export interface Settings {
   ranked: boolean;
   quality: 'auto' | 'high' | 'low';
   volume: number;
+  /** 당구를 치는 장소. 보이는 모습만 다르다 */
+  venue: Venue;
+  /** AI 대전에서 내 공의 예상 경로를 본다 */
   guide: boolean;
   /** 휴대폰에서 시작할 때 전체 화면으로 바꾼다 */
   full: boolean;
@@ -44,7 +49,7 @@ export function loadSettings(): Settings {
   // 예전에는 한 PC에서 번갈아 치는 사람마다 따로 저장했다
   const { height = s.height, target = s.target } = s.players?.[0] ?? {};
   return {
-    mode: s.mode === 'ai' || s.mode === 'online' ? s.mode : 'practice',
+    mode: s.mode === 'online' ? 'online' : 'ai', // 예전에는 혼자 연습도 있었다
     kind: s.kind === 'four' ? 'four' : 'three',
     height: typeof height === 'number' ? clampHeight(height) : HEIGHT.initial,
     left: s.left === true,
@@ -57,6 +62,7 @@ export function loadSettings(): Settings {
     ranked: s.ranked === true,
     quality: s.quality === 'high' || s.quality === 'low' ? s.quality : 'auto',
     volume: num(s.volume, 0, 1, 0.7),
+    venue: VENUES.includes(s.venue) ? s.venue : 'club',
     guide: s.guide === true,
     full: s.full !== false,
     turn: s.turn === 'landscape' || s.turn === 'portrait' ? s.turn : 'free',

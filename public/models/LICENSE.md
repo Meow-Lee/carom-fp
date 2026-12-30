@@ -15,3 +15,8 @@ poly.pizza에 제작자가 올린 원본을 받아 `scripts/build-people.ts`로 
 | punk.glb | https://poly.pizza/m/BTALZymknF |
 | rocker.glb | https://poly.pizza/m/djXoqejw6w |
 | traveler.glb | https://poly.pizza/m/ZwF0K7WBmu |
+
+# 장소
+
+`venues/`의 루프탑 야경과 한옥은 이 게임을 위해 `scripts/venues/`의 스크립트로 Blender에서 직접 만들었다. 밖에서 가져온 모델이나 그림은 없다.
+한옥 현판의 글자 모양은 나눔명조(NanumMyeongjo, Copyright (c) 2010 NHN Corporation, SIL Open Font License 1.1)로 만들었다.

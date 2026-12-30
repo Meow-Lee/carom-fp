@@ -7,7 +7,7 @@ import { BROWSERS, until, withBrowser } from './browser.ts';
 import type { Send } from './browser.ts';
 
 const shots = process.argv[2];
-setTimeout(() => { console.error('45초 안에 끝나지 않아 중단합니다'); process.exit(1); }, 45_000).unref();
+setTimeout(() => { console.error('70초 안에 끝나지 않아 중단합니다'); process.exit(1); }, 70_000).unref();
 
 const app = await startApp({ port: 0, host: '127.0.0.1', dev: true, db: ':memory:' });
 const { url } = app;
@@ -50,8 +50,10 @@ async function play(send: Send, run: (js: string) => Promise<any>): Promise<void
   const fps = await run(`new Promise(ok => { let n = 0; const t = performance.now(); const f = () => { n++; performance.now() - t < 1500 ? requestAnimationFrame(f) : ok(n / 1.5); }; requestAnimationFrame(f); })`);
   console.log(`  초당 화면 수: ${fps.toFixed(0)}, 그래픽: ${await run(`{ const g = document.createElement('canvas').getContext('webgl2'); g.getParameter(g.getExtension('WEBGL_debug_renderer_info').UNMASKED_RENDERER_WEBGL) }`)}`);
 
+  /** 하던 경기를 그만두고 설정으로 돌아간다 */
+  const leave = () => run(`[...document.querySelectorAll('.menu button')].find(b => b.textContent === '경기 그만두고 설정으로').click()`).then(() => until(() => run(`!!document.querySelector('#height')`)));
   for (const cm of [140, 200]) {
-    if (await run(`!document.querySelector('.menu')`)) { await run('document.exitPointerLock()'); await wait(1600); }
+    if (await run(`!document.querySelector('.menu')`)) { await run('document.exitPointerLock()'); await wait(1600); await leave(); }
     await run(`{ const i = document.querySelector('#height'); i.focus(); i.select(); }`);
     await send('Input.insertText', { text: String(cm) });
     const at = await run(`{ const b = document.querySelector('.menu button[type=submit]').getBoundingClientRect(); [b.x + 50, b.y + 10] }`);
@@ -59,7 +61,7 @@ async function play(send: Send, run: (js: string) => Promise<any>): Promise<void
     await mouse('mouseReleased', at[0], at[1], 'left');
     await wait(400);
     expect(await run('!!document.pointerLockElement'), `키 ${cm}cm로 시작`);
-    if (cm === 140) { await hold('KeyW', 900); console.log('  걷기:', await text()); await shot('walk'); await hold('KeyE', 30); }
+    await hold('KeyW', 900); console.log('  걷기:', await text()); await shot(`walk-${cm}`); await hold('KeyE', 30);
     await wait(700);
     await shot(`stance-${cm}`);
   }
@@ -76,9 +78,6 @@ async function play(send: Send, run: (js: string) => Promise<any>): Promise<void
   expect(after.includes('방금 샷'), `마우스로 치기: ${after}`);
   await wait(1200);
   await shot('rolling');
-  await hold('KeyZ', 30);
-  await wait(200);
-  expect(!(await text()).includes('멈추면'), '되돌리기');
 
   const click = (js: string) => run(`(${js}).click()`);
   const start = async () => {
@@ -99,8 +98,8 @@ async function play(send: Send, run: (js: string) => Promise<any>): Promise<void
   await wait(150); await shot('chalk-1'); await wait(550); await shot('chalk-2');
   await run('document.exitPointerLock()');
   await until(() => run(`!!document.querySelector('.menu')`));
+  await leave();
   await click(`document.querySelector('input[value=four]')`);
-  await click(`document.querySelector('input[value=ai]')`);
   await wait(1600);
   await shot('ai-menu');
   await start();

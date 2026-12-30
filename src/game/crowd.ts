@@ -83,7 +83,7 @@ export class Crowd {
     this.raid = { who, gust, clock: elapsed, path: routes[who], length: lengths[who], start, back: gust.t + GUST.time + LINGER, spot, steps: 0, blown: false };
   }
 
-  /** 난입을 그만둔다(되돌리기, 새 경기). */
+  /** 난입을 그만둔다(새 경기). */
   clear(): void { this.raid = null; this.mood = null; for (const d of this.doing) d.until = Math.min(d.until, this.time + BLEND); }
 
   /** 지금 부는 중인지 */

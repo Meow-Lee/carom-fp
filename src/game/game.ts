@@ -5,7 +5,6 @@ import type { Condition } from '../../shared/condition.ts';
 import { planGust } from '../../shared/intruder.ts';
 import type { Point } from '../../shared/physics/ball.ts';
 import { CUE } from '../../shared/physics/constants.ts';
-import { cushionContact } from '../../shared/physics/cushion.ts';
 import type { Shot } from '../../shared/physics/cue.ts';
 import type { Gust } from '../../shared/physics/gust.ts';
 import { simulate } from '../../shared/physics/simulate.ts';
@@ -27,6 +26,9 @@ import { boardPose } from './board.ts';
 import { CROWD_BLOCKS } from './crowd.ts';
 import { beatsOf, DANCE_TIME, pickDance } from './dance.ts';
 import { DRINK_TIME, GULPS, OPEN_AT } from './drink.ts';
+import { PACE } from './forecast.ts';
+import type { Forecast } from './forecast.ts';
+import { Forecaster } from './forecaster.ts';
 import { FEAT_TIME, featOf } from './feat.ts';
 import type { Feat } from './feat.ts';
 import { bodiesFor, riseFrom, takeStance } from './bridge.ts';
@@ -96,7 +98,8 @@ export interface View {
   strokeSpeed: number;
   lastSpeed: number | null;
   miscue: boolean;
-  canUndo: boolean;
+  /** 예상 경로를 보여 주는 중이면 기준으로 삼은 세기(m/s) */
+  pace: number | null;
   act: Act | null;
   /** 지금 큐를 쥔 손과, 눌러서 바꿀 수 있는 다음 자세. 다른 자세가 안 되면 null */
   left: boolean;
@@ -188,7 +191,6 @@ export class Game {
   private match: Match | null = null;
   private pending: Judgement | null = null;
   private call: Call | null = null;
-  private before: { balls: Point[]; bodies: Condition[] } | null = null;
   private playback: Playback | null = null;
   /** 이번 샷을 치기 전의 공 */
   private from: Point[] = this.balls;
@@ -251,6 +253,9 @@ export class Game {
   /** 친 뒤 큐가 따라 나가는 동안 남은 시간 */
   private follow = 0;
   private lastSpeed: number | null = null;
+  /** AI 대전에서 내가 마지막으로 친 세기. 예상 경로의 기준이다 */
+  private pace: number = PACE.first;
+  private forecaster = new Forecaster();
   private miscue = false;
 
   /** 버튼을 눌러 걸어가는 길과, 도착해서 할 일 */
@@ -287,6 +292,7 @@ export class Game {
     this.canvas = canvas;
     this.scene = new Scene(canvas);
     this.scene.setTable(this.setup);
+    void this.scene.setVenue(this.settings.venue);
     this.sound.volume = this.settings.volume;
     this.pickQuality();
     this.view = this.snapshot();
@@ -312,6 +318,7 @@ export class Game {
     clearTimeout(this.release);
     this.awake.set(false);
     this.bot?.dispose();
+    this.forecaster.dispose();
     this.sound.dispose();
     this.scene.dispose();
   }
@@ -357,6 +364,7 @@ export class Game {
     saveSettings(this.settings);
     this.sound.volume = this.settings.volume;
     if (patch.quality) this.pickQuality();
+    if (patch.venue) void this.scene.setVenue(patch.venue);
     if (patch.turn && filled()) void fillScreen(patch.turn);
     if (this.settings.kind !== kind && !this.online) this.quit();
     this.publish();
@@ -419,7 +427,7 @@ export class Game {
 
   private reset(): void {
     this.playback = null;
-    this.before = null;
+    this.pace = PACE.first;
     this.pending = this.call = this.act = this.lastSpeed = null;
     this.bodies = freshBodies();
     this.quiet = 0;
@@ -427,17 +435,6 @@ export class Game {
     this.reading = false;
     this.scene.crowd.clear();
     this.balls = openingBalls(this.kind, 0);
-    this.standUp();
-    this.placeBalls();
-  }
-
-  private undo(): void {
-    if (!this.before) return;
-    this.playback = this.pending = this.call = this.feat = this.fete = null;
-    this.scene.crowd.clear();
-    this.balls = this.before.balls;
-    this.bodies = this.before.bodies;
-    this.before = null;
     this.standUp();
     this.placeBalls();
   }
@@ -676,6 +673,9 @@ export class Game {
   /** 누르고 있는 동안 아주 조금씩 돌린다. -1 왼쪽, 1 오른쪽, 0 그만 */
   nudge(way: number): void { this.nudging = way; }
 
+  /** 당점을 지금 자리에서 옮긴다. 끝에 닿은 뒤에도 되돌리면 바로 따라온다. */
+  moveTip(side: number, top: number): void { this.setTip(this.side + side, this.top + top); }
+
   setTip(side: number, top: number): void {
     if (this.mode !== 'stance' || this.stroke.kind || this.playback) return;
     Object.assign(this, fitTip(side, top));
@@ -749,8 +749,8 @@ export class Game {
   chalkUp(): void { this.begin('chalk'); }
   taunt(): void { this.startTaunt(); }
   again(): void { if (this.online) this.online.net.send({ type: 'rematch' }); else this.newMatch(); }
-  restart(): void { if (!this.match) this.reset(); }
-  takeBack(): void { if (!this.match) this.undo(); }
+  /** 예상 경로를 켜거나 끈다. AI 대전에서만 된다. */
+  toggleGuide(): void { if (this.bot) this.change({ guide: !this.settings.guide }); }
 
   private wheel(e: WheelEvent): void {
     if (this.playing && this.mode === 'stance') this.posture = Math.max(0.7, Math.min(2.2, this.posture + Math.sign(e.deltaY) * 0.1));
@@ -777,13 +777,8 @@ export class Game {
     if (e.code === 'Tab') this.toggleBoard();
     if (e.code === 'Digit1' || e.code === 'Numpad1') this.takeBeer();
     if (e.code === 'KeyF') { this.statsOn = !this.statsOn; this.stats = null; this.counted = { frames: 0, since: performance.now() }; }
-    if (this.match) {
-      if (e.code === 'KeyR' && this.match.winner !== null) this.again();
-      return;
-    }
-    if (e.code === 'KeyG') this.change({ guide: !this.settings.guide });
-    if (e.code === 'KeyR') this.reset();
-    if (e.code === 'KeyZ') this.undo();
+    if (e.code === 'KeyR' && this.match && this.match.winner !== null) this.again();
+    if (e.code === 'KeyG') this.toggleGuide();
   }
 
   // ---- 샷 ----
@@ -844,10 +839,14 @@ export class Game {
     this.nextBody = [...BODIES, ...BODIES].slice(BODIES.indexOf(now) + 1).find(b => b !== now && can.includes(b)) ?? null;
   }
 
+  /** 지금 겨냥과 당점으로 이 세기로 치는 샷 */
+  private shotAt(speed: number): Shot { return { dirX: Math.cos(this.aim), dirY: Math.sin(this.aim), side: this.side, top: this.top, speed, lift: Math.sin(this.lift) }; }
+
   private shoot(speed: number): void {
-    const { side, top } = this, shot = { dirX: Math.cos(this.aim), dirY: Math.sin(this.aim), side, top, speed, lift: Math.sin(this.lift) };
+    const shot = this.shotAt(speed);
     // 연결이 끊긴 동안 친 샷은 서버가 모르므로 치지 않은 것으로 한다
     if (this.online && !this.online.net.send({ type: 'shot', shot })) { this.call = { text: '연결이 끊겨 치지 못했습니다', tone: 'bad' }; return; }
+    this.pace = Math.max(PACE.least, speed);
     this.strike(shot);
     this.follow = 0.45;
   }
@@ -879,7 +878,6 @@ export class Game {
     this.lastSpeed = speed;
     this.call = null;
     this.pending = this.online ? null : judge(this.kind, result.events, this.cue);
-    this.before = this.match ? null : { balls: this.balls, bodies: this.bodies };
     this.balls = result.final;
     this.playback = new Playback(result);
     this.sound.cue(speed, this.miscue);
@@ -1081,7 +1079,7 @@ export class Game {
     this.scene.setChalk(act?.kind === 'chalk' ? act.time / CHALK_TIME : null, this.settings.left);
     this.scene.setDrink(act?.kind === 'beer' ? act.time / DRINK_TIME : null);
     this.scene.setHaze(this.playing ? haze(this.bodies[this.me].drunk, now / 1000) * BLUR : 0);
-    this.scene.setGuide(this.mode === 'stance' && this.settings.guide && !this.match && !this.playback ? this.guideLine() : null);
+    this.scene.setForecast(this.foresee());
     for (const s of this.scene.updateCrowd(dt, this.watched())) { if (s === 'step') this.sound.step(); else if (s === 'blow') this.sound.blow(); else this.sound.laugh(); }
     this.scene.render();
     this.publish();
@@ -1170,20 +1168,14 @@ export class Game {
     this.sound.applause();
   }
 
-  /** 겨냥한 방향으로 곧게 갔을 때 큐볼이 처음 닿는 자리 */
-  private guideLine(): { from: Point; to: Point } {
-    const { table } = this.setup, from = this.balls[this.cue], R = table.radius, reach = R * cushionContact(table).c;
-    const x = Math.cos(this.aim), y = Math.sin(this.aim);
-    let s = Math.min(
-      (table.length / 2 - reach - Math.sign(x) * from.x) / Math.max(1e-9, Math.abs(x)),
-      (table.width / 2 - reach - Math.sign(y) * from.y) / Math.max(1e-9, Math.abs(y)),
-    );
-    for (const b of this.balls) {
-      if (b === from) continue;
-      const along = (b.x - from.x) * x + (b.y - from.y) * y, across = (b.x - from.x) * y - (b.y - from.y) * x;
-      if (along > 0 && Math.abs(across) < 2 * R) s = Math.min(s, along - Math.sqrt(4 * R * R - across * across));
-    }
-    return { from, to: { x: from.x + x * s, y: from.y + y * s } };
+  /** 예상 경로를 보여 줄 때인지. 온라인에서는 설정이 켜져 있어도 보여 주지 않는다. */
+  private get foreseeing(): boolean { return this.bot !== null && this.settings.guide && this.mode === 'stance' && !this.playback && this.follow <= 0; }
+
+  /** 지금 겨냥대로 치면 내 공이 갈 길. 큐를 당기는 동안에는 당기기 전의 길을 그대로 둔다. */
+  private foresee(): Forecast | null {
+    if (!this.foreseeing) { this.forecaster.clear(); return null; }
+    if (!this.stroke.kind) this.forecaster.ask({ kind: this.kind, balls: this.balls, cue: this.cue, shot: this.shotAt(this.pace) });
+    return this.forecaster.result;
   }
 
   // ---- 화면 표시용 상태 ----
@@ -1197,7 +1189,7 @@ export class Game {
       playing: this.playing, mode: this.mode, moving: this.playback !== null, near: this.near, ready: this.ready, going: this.route !== null, thirsty: this.thirsty,
       side: round(this.side, 100), top: round(this.top, 100), lift: Math.round(this.lift * 180 / Math.PI),
       stroke: this.stroke.kind, strokeSpeed: round(this.stroke.speed, 10), lastSpeed: this.lastSpeed, miscue: this.miscue,
-      canUndo: this.before !== null, act: this.act?.kind ?? null,
+      pace: this.foreseeing ? round(this.pace, 10) : null, act: this.act?.kind ?? null,
       left: this.left, nextBody: this.nextBody, drunk: Math.ceil(this.bodies[this.me].drunk), thirst: this.bodies[this.me].wait,
       fridge: this.mode === 'walk' && atFridge(this.at),
       match: this.match, finishing: this.match !== null && this.match.winner === null && needsFinish(this.match), call: this.call,

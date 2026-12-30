@@ -26,7 +26,7 @@ export function Online({ game, net, view, enter }: Props) {
   const mode = <ModeChoice value="online" change={p => game.change(p)} />;
   if (n.status === 'replaced') return <>{mode}<p className="plain">다른 창에서 접속해 여기서는 멈췄습니다.</p><button type="button" onClick={() => net.takeBack()}>이 창에서 계속하기</button></>;
   if (n.room) return <><Lost n={n} /><InRoom net={net} n={n} view={view} enter={enter} />{!n.closed && <Talk net={net} n={n} />}{(!view.match || view.match.winner !== null) && records}{n.error && <p role="alert">{n.error}</p>}</>;
-  if (n.maintenance) return <>{mode}<p className="plain" role="status">점검 중입니다. 끝나면 저절로 연결됩니다. 혼자 연습과 AI 상대는 지금도 할 수 있습니다.</p></>;
+  if (n.maintenance) return <>{mode}<p className="plain" role="status">점검 중입니다. 끝나면 저절로 연결됩니다. AI 대전은 지금도 할 수 있습니다.</p></>;
   if (n.status !== 'open') return <>{mode}<p className="plain">{n.status === 'retry' ? '서버에 연결하지 못했습니다. 다시 시도하는 중입니다.' : '서버에 연결하는 중입니다.'}</p></>;
   return (
     <>

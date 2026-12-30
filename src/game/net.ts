@@ -149,7 +149,7 @@ export class Net {
     return null;
   }
 
-  /** 의견을 보낸다. 연습 중이라 연결이 없으면 잠깐 연결한다. */
+  /** 의견을 보낸다. AI 대전 중이라 연결이 없으면 잠깐 연결한다. */
   sendNote(raw: string): void {
     const text = cleanFeedback(raw);
     if (!text) return;

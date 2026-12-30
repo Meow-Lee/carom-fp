@@ -17,6 +17,8 @@ import { Label } from './label.ts';
 import { loadPeople } from './people.ts';
 import type { Look, People } from './people.ts';
 import { buildBeer, DrinkView } from './drink.ts';
+import { MAX_DOTS, MAX_MARKS } from './forecast.ts';
+import type { Forecast } from './forecast.ts';
 import type { Pose } from './player.ts';
 import { BOARD, BoardView } from './board.ts';
 import type { Match } from '../../shared/rules/match.ts';
@@ -25,6 +27,8 @@ import type { BallView } from './playback.ts';
 import { isSoftware } from './quality.ts';
 import { ballTexture, clothTexture, diamondChart, floorTexture, paint, panelTexture, poster, SCONCE, shade, wallTexture, woodTexture } from './textures.ts';
 import type { Quality } from './quality.ts';
+import { dropVenue, FLOOR_SHADOW, loadVenue } from './venue.ts';
+import type { Venue } from './venue.ts';
 
 const COLORS: Record<BallColor, [string, string]> = { white: ['#f3efe2', '#c3322c'], yellow: ['#f2c21b', '#c3322c'], red: ['#c8201c', '#f3efe2'] };
 const LAMP_HEIGHT = 2.15;
@@ -40,8 +44,10 @@ export class Scene {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
   private readonly cue = buildCue();
-  private readonly guide = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.6 }));
-  private readonly ghost = new THREE.Mesh(new THREE.RingGeometry(0.94, 1, 48), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.7, side: THREE.DoubleSide }));
+  /** 예상 경로의 점과, 공이나 쿠션에 닿는 자리의 고리 */
+  private readonly dots = flock(new THREE.CircleGeometry(1, 10), MAX_DOTS, 0.85);
+  private readonly rings = flock(new THREE.RingGeometry(0.88, 1, 40), MAX_MARKS, 0.75);
+  private forecast: Forecast | null = null;
   private readonly chalk = new ChalkView(buildCue());
   private readonly drink = new DrinkView();
   private readonly bridge = new BridgeView();
@@ -52,6 +58,10 @@ export class Scene {
   private readonly board = new BoardView();
   private people: People | null = null;
   private selfLook: Look = 'hoodie';
+  /** 지금 보이는 장소(shown)와 마지막으로 고른 장소(venue). 읽는 동안에는 앞의 장소를 그대로 둔다 */
+  private room: THREE.Object3D = buildRoom();
+  private shown: Venue = 'club';
+  private venue: Venue = 'club';
   private tableGroup = new THREE.Group();
   private lights: THREE.SpotLight[] = [];
   private blobs: THREE.Mesh[] = [];
@@ -81,12 +91,34 @@ export class Scene {
     this.scene.environmentIntensity = 0.25;
     env.dispose();
     this.scene.background = new THREE.Color('#0d0f11');
-    this.ghost.rotation.x = -Math.PI / 2;
-    this.scene.add(buildRoom(), buildFridge(), this.tableGroup, this.cue, this.bridge.group, this.guide, this.ghost, this.camera, this.self.group, this.crowd.group, this.board.group);
+    this.scene.add(this.room, buildFridge(), this.tableGroup, this.cue, this.bridge.group, this.dots, this.rings, this.camera, this.self.group, this.crowd.group, this.board.group);
     this.camera.add(this.chalk.group, this.drink.group);
-    this.setGuide(null);
     void this.loadPeople();
   }
+
+  /** 장소를 바꾼다. 읽지 못하면 있던 곳에 그대로 있고, 다시 고르면 또 읽어 본다. */
+  async setVenue(id: Venue): Promise<void> {
+    if (id === this.venue) return;
+    this.venue = id;
+    let next: THREE.Object3D;
+    try {
+      next = id === 'club' ? buildRoom() : await loadVenue(id, Math.min(8, this.renderer.capabilities.getMaxAnisotropy()));
+    } catch (e) {
+      console.warn('장소를 읽지 못했습니다:', e);
+      if (this.venue === id) this.venue = this.shown;
+      return;
+    }
+    // 읽는 사이에 다른 곳을 골랐다
+    if (this.venue !== id) { dropVenue(next); return; }
+    this.scene.remove(this.room);
+    dropVenue(this.room);
+    this.scene.add(this.room = next);
+    this.shown = id;
+    this.setQuality(this.quality);
+  }
+
+  /** 한 화면을 그리는 데 든 양 */
+  get cost() { const { render, memory } = this.renderer.info; return { calls: render.calls, triangles: render.triangles, textures: memory.textures }; }
 
   setTable(setup: Setup): void {
     this.scene.remove(this.tableGroup);
@@ -123,6 +155,8 @@ export class Scene {
     this.quality = q;
     for (const l of this.lights) l.castShadow = q.shadows;
     for (const b of this.blobs) b.visible = !q.shadows;
+    const floor = this.room.getObjectByName(FLOOR_SHADOW);
+    if (floor) floor.visible = q.shadows;
     this.renderer.shadowMap.needsUpdate = true;
   }
 
@@ -279,17 +313,30 @@ export class Scene {
     this.renderer.shadowMap.needsUpdate = true;
   }
 
-  setGuide(line: { from: Point; to: Point } | null): void {
-    this.guide.visible = this.ghost.visible = line !== null;
-    if (!line) return;
-    const z = TABLE_HEIGHT + 0.003;
-    this.guide.geometry.setFromPoints([toThree(line.from.x, line.from.y, z), toThree(line.to.x, line.to.y, z)]);
-    this.guide.geometry.computeBoundingSphere();
-    toThree(line.to.x, line.to.y, z, this.ghost.position);
-    this.ghost.scale.setScalar(this.radius);
+  /** 내 공의 예상 경로를 점선으로, 닿는 자리를 고리로 그린다. null이면 지운다. */
+  setForecast(f: Forecast | null): void {
+    if (f === this.forecast) return;
+    this.forecast = f;
+    this.dots.visible = this.rings.visible = f !== null;
+    if (!f) return;
+    const m = new THREE.Matrix4(), flat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2), at = new THREE.Vector3(), size = new THREE.Vector3(), color = new THREE.Color();
+    const near = new THREE.Color('#ffffff'), far = new THREE.Color('#6fa8d6');
+    const lay = (mesh: THREE.InstancedMesh, points: readonly Point[], height: number, scale: (k: number) => number) => {
+      mesh.count = points.length;
+      points.forEach((p, i) => {
+        const k = i / Math.max(1, points.length - 1);
+        mesh.setMatrixAt(i, m.compose(toThree(p.x, p.y, TABLE_HEIGHT + height, at), flat, size.setScalar(scale(k))));
+        // 멀리 갈수록 천의 색에 가까워진다
+        mesh.setColorAt(i, color.copy(near).lerp(far, k));
+      });
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    };
+    lay(this.dots, f.dots, 0.003, k => 0.0085 - 0.003 * k);
+    lay(this.rings, f.marks, 0.0035, () => this.radius);
   }
 
-  /** 벽의 점수판에 이 경기를 보여 준다. 연습이면 null */
+  /** 벽의 점수판에 이 경기를 보여 준다. 시작하기 전이면 null */
   setBoard(match: Match | null, kind: GameKind): void { this.board.show(match, kind); }
 
   /** 구경꾼이 볼 공을 알려 주고 움직인다. */
@@ -337,6 +384,14 @@ export class Scene {
   }
 
   dispose(): void { this.setRivals([]); this.renderer.dispose(); }
+}
+
+/** 같은 모양을 여러 개 한 번에 그린다. 자리는 나중에 정한다. */
+function flock(shape: THREE.BufferGeometry, most: number, opacity: number): THREE.InstancedMesh {
+  const mesh = new THREE.InstancedMesh(shape, new THREE.MeshBasicMaterial({ transparent: true, opacity, depthWrite: false }), most);
+  mesh.frustumCulled = false; // 자리가 바뀌어도 크기를 다시 재지 않으므로 화면 밖으로 잘못 보지 않게 한다
+  mesh.visible = false;
+  return mesh;
 }
 
 /** 게임 화면을 만들기 전에 어떤 장치로 그리게 될지 알아본다. */

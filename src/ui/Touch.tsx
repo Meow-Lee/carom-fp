@@ -18,7 +18,7 @@ export function Touch({ game, view, n }: { game: Game; view: View; n: NetView })
   const rematch = over && (!view.online || (!n.closed && !n.room?.rematch[view.you]));
   const stance = view.mode === 'stance', aiming = stance && !view.moving, dancing = isDance(view.act), roaming = !stance && !dancing && !over && !view.typing && !view.board;
   const last = view.online ? <Pad at={4} on={!n.closed} act={() => game.setTyping(true)}>채팅</Pad>
-    : !match && <Pad at={4} on={!view.stroke} act={() => game.change({ guide: !view.settings.guide })}>{view.settings.guide ? '조준선 끄기' : '조준선'}</Pad>;
+    : aiming && <Pad at={4} lit={view.settings.guide} on={!view.stroke} act={() => game.toggleGuide()}>예상 경로</Pad>;
   return (
     <>
       <Swipe game={game} />
@@ -43,7 +43,6 @@ export function Touch({ game, view, n }: { game: Game; view: View; n: NetView })
             </>
           )}
           {over && !stance && <Pad main at={3} on={view.canTaunt} act={() => game.taunt()}>세러머니</Pad>}
-          {!match && <Pad up at={3} on={view.canUndo && !view.stroke} act={() => game.takeBack()}>되돌리기</Pad>}
           {last}
         </div>
       )}
@@ -54,7 +53,7 @@ export function Touch({ game, view, n }: { game: Game; view: View; n: NetView })
 
 /** 서 있을 때 오른쪽 아래에 모인 둥근 버튼. 자리는 style.css의 .ring에 있다. */
 function Ring({ game, view, n }: { game: Game; view: View; n: NetView }) {
-  const { match } = view, dancing = isDance(view.act), free = !view.act && !view.going;
+  const dancing = isDance(view.act), free = !view.act && !view.going;
   // 점수판을 볼 때는 글자를 가리지 않게 닫는 버튼만 같은 자리에 남긴다
   if (view.board) return <div className="ring"><Round at="board" lit act={() => game.toggleBoard()}>닫기</Round></div>;
   return (
@@ -63,12 +62,9 @@ function Ring({ game, view, n }: { game: Game; view: View; n: NetView }) {
       <Round at="jump" on={view.canJump} act={() => game.jump()}>점프</Round>
       <Round at="chalk" on={!view.act} act={() => game.chalkUp()}>초크칠</Round>
       <Round at="beer" on={free && view.thirsty} act={() => game.goDrink()}>맥주</Round>
-      {match ? view.canTaunt && <Round at="taunt" act={() => game.taunt()}>세러머니</Round>
-        : view.canUndo && <Round at="taunt" act={() => game.takeBack()}>되돌<wbr />리기</Round>}
-      {view.online ? <Round at="fourth" on={!n.closed} act={() => game.setTyping(true)}>채팅</Round>
-        : !match && <Round at="fourth" lit={view.settings.guide} act={() => game.change({ guide: !view.settings.guide })}>조준선</Round>}
+      {view.canTaunt && <Round at="taunt" act={() => game.taunt()}>세러머니</Round>}
+      {view.online && <Round at="chat" on={!n.closed} act={() => game.setTyping(true)}>채팅</Round>}
       <Round at="board" on={!dancing && !view.going} act={() => game.toggleBoard()}>점수판</Round>
-      {!match && <Round at="reset" on={free} act={() => game.restart()}>처음<wbr />배치</Round>}
     </div>
   );
 }
@@ -123,9 +119,9 @@ export function FullScreen({ game }: { game: Game }) {
   );
 }
 
-/** at은 왼쪽에서 몇 번째 자리인지, up은 윗줄인지. 지금 할 수 없으면 윗줄은 자리만 비워 두고, 아랫줄은 흐리게 둔다. */
-function Pad({ act, at, up, main, on = true, children }: { act: () => void; at: number; up?: boolean; main?: boolean; on?: boolean; children: ReactNode }) {
-  return <button type="button" className={`p${at} ${up ? 'up' : ''} ${main ? 'main' : ''}`} disabled={!on} {...tap(act)}>{children}</button>;
+/** at은 왼쪽에서 몇 번째 자리인지, up은 윗줄인지. lit은 켜고 끄는 버튼이 켜져 있는지. 지금 할 수 없으면 윗줄은 자리만 비워 두고, 아랫줄은 흐리게 둔다. */
+function Pad({ act, at, up, main, lit, on = true, children }: { act: () => void; at: number; up?: boolean; main?: boolean; lit?: boolean; on?: boolean; children: ReactNode }) {
+  return <button type="button" className={`p${at} ${up ? 'up' : ''} ${main || lit ? 'main' : ''}`} aria-pressed={lit} disabled={!on} {...tap(act)}>{children}</button>;
 }
 
 function Nudge({ game, way, label, children }: { game: Game; way: number; label: string; children: ReactNode }) {
