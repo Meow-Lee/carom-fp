@@ -29,7 +29,7 @@ async function phone(page: Page, width: number, height: number) {
   await send('Page.addScriptToEvaluateOnNewDocument', { source: LISTEN });
   const touch = (type: string, points: { x: number; y: number }[]) => send('Input.dispatchTouchEvent', { type, touchPoints: points });
   const box = (what: string): Promise<{ x: number; y: number; w: number; h: number }> => until(() => run(`{ const e = ${what}; if (e) { if (e.closest('.menu')) e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); ({ x: r.x, y: r.y, w: r.width, h: r.height }) } }`));
-  const button = (label: string) => `[...document.querySelectorAll('button')].find(b => (b.textContent || b.ariaLabel) === '${label}' && b.checkVisibility())`;
+  const button = (label: string) => `[...document.querySelectorAll('button')].find(b => (b.textContent || b.ariaLabel) === '${label}' && b.checkVisibility({ visibilityProperty: true }) && !b.disabled)`;
   return {
     ...u, hold, box, button,
     tap: async (label: string) => { const b = await box(button(label)), p = [{ x: b.x + b.w / 2, y: b.y + b.h / 2 }]; await touch('touchStart', p); await touch('touchEnd', []); },
@@ -54,7 +54,7 @@ async function phone(page: Page, width: number, height: number) {
 }
 /** 버튼과 글이 화면 밖으로 나가거나 서로 겹치는 것을 찾는다. */
 const overlaps = (page: Page) => page.run(`{
-  const boxes = [...document.querySelectorAll('.hud :is(button, .cue, .stick, .spin, .score, .clock, .call, .hint)')].filter(e => e.checkVisibility() && (e.innerText?.trim() !== '' || e.ariaLabel)).map(e => [e.className || e.textContent || e.ariaLabel, e.getBoundingClientRect()]);
+  const boxes = [...document.querySelectorAll('.hud :is(button, .cue, .stick, .spin, .score, .clock, .call, .hint, .speed, .corner > span)')].filter(e => e.checkVisibility({ visibilityProperty: true }) && (e.innerText?.trim() !== '' || e.ariaLabel)).map(e => [e.className || e.textContent || e.ariaLabel, e.getBoundingClientRect()]);
   const out = boxes.filter(([, r]) => r.left < 0 || r.top < 0 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1).map(([n]) => n + ' 밖');
   for (const [i, [a, p]] of boxes.entries()) for (const [b, q] of boxes.slice(i + 1)) if (Math.min(p.right, q.right) - Math.max(p.left, q.left) > 2 && Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) > 2) out.push(a + ' × ' + b);
   out.join(', ')
@@ -89,6 +89,7 @@ const alone = withBrowser('chrome', '1000,800', async page => {
   await playing();
   expect(await page.run(`sounds.length === 2 && sounds[0].state === 'closed'`), '눌러도 켜지지 않으면 소리 장치를 새로 만든다');
   await clean('서 있을 때');
+  const places = () => page.run(`JSON.stringify([...document.querySelectorAll('.pads button')].map(b => [b.textContent, b.getBoundingClientRect().x, b.getBoundingClientRect().y]))`), before = await places();
   await p.capture('touch-walk');
   // 조이스틱으로 공 가까이 걸어가 그 자리에서 엎드린다
   const stick = await p.box(`document.querySelector('.stick')`), cx = stick.x + stick.w / 2, cy = stick.y + stick.h / 2;
@@ -97,6 +98,11 @@ const alone = withBrowser('chrome', '1000,800', async page => {
   await until(() => page.run(`!!(${p.button('엎드리기')})`), 6);
   await page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   await clean('공 가까이');
+  expect(await places() === before, '버튼이 새로 나와도 다른 버튼은 자리를 옮기지 않는다');
+  await p.tap('점프');
+  await until(() => page.run(`[...document.querySelectorAll('button')].find(b => b.textContent === '점프').disabled`));
+  await until(() => page.run(`!!(${p.button('점프')})`), 3);
+  expect(true, '뛰어올랐다 내려온다');
   await p.tap('엎드리기');
   await p.sees('일어나기', 8); // 다 엎드릴 때까지 기다리지 않고 눌러도 바뀌어야 한다
   await p.tap('왼손으로');
@@ -135,15 +141,23 @@ const alone = withBrowser('chrome', '1000,800', async page => {
   await p.sees('취기');
   expect(true, '냉장고까지 걸어가 맥주를 마신다');
   await p.hold(375, 667);
-  await p.sees('가로로 돌려 주세요');
+  await wait(500);
+  await clean('세로로 서 있을 때');
   await p.capture('touch-portrait');
-  await p.hold(667, 375);
+  await p.tap('치러 가기'); await p.sees('일어나기', 8); await wait(600);
+  await clean('세로로 엎드렸을 때');
+  await p.capture('touch-portrait-stance');
+  await p.shoot(9);
+  expect(/방금 샷 [\d.]+ m\/s/.test(await p.text()), '세로로 들고도 친다');
+  await p.sees('되돌리기', 20);
+  await clean('세로로 친 뒤');
+  await p.hold(667, 375); await wait(400);
   await p.tap('메뉴');
   await until(() => page.run(`!!document.querySelector('.menu')`));
   await p.hold(375, 667);
   await wait(300);
   await p.capture('touch-menu-portrait');
-  expect(true, '세로로 들면 돌려 달라고 하고, 메뉴로 나온다');
+  expect(true, '세로에서도 메뉴로 나온다');
   await p.hold(667, 375);
 
   // 연습만 하던 사람도 의견을 보낼 수 있다
@@ -163,10 +177,20 @@ const alone = withBrowser('chrome', '1000,800', async page => {
   await p.tap('치러 가기');
   await p.sees('일어나기', 8);
   await wait(600);
+  await p.capture('touch-opening');
+  await clean('4구 초구');
+  await p.tap('공 바꾸기'); await wait(900);
+  await p.capture('touch-opening-near');
+  await p.tap('공 바꾸기'); await wait(900);
+  expect(true, '초구에 맞힐 공을 바꾼다');
   await p.swipe(150, 180, 220, 0, 8);
   await p.shoot(5);
   await p.sees('AI가 칠 차례', 15);
   await clean('AI 차례');
+  await p.hold(375, 667); await wait(400);
+  await clean('세로, AI 차례');
+  await p.capture('touch-ai-portrait');
+  await p.hold(667, 375); await wait(400);
   console.log(`AI가 칠 때 초당 ${await p.fps()}장`);
   await p.sees('칠 차례입니다', 30);
   expect(true, 'AI와 대결한다');
@@ -217,10 +241,21 @@ const together = live ? null : withBrowser('chrome', '1000,800', mobile => withB
   await p.capture('touch-four');
   await p.tap('채팅');
   await until(() => mobile.run(`document.activeElement?.ariaLabel === '채팅'`));
+  // 자판이 올라오며 화면을 줄이는 브라우저처럼 한다
+  const tall = () => mobile.run(`document.querySelector('canvas').clientHeight`), full = await tall();
+  await p.hold(844, 180); await wait(200);
+  expect(await tall() === full, '채팅을 쓰는 동안 화면이 납작해지지 않는다');
   await p.capture('touch-typing');
   await mobile.send('Input.insertText', { text: '안녕하세요' });
   await mobile.send('Input.dispatchKeyEvent', { type: 'keyDown', text: '\r', code: 'Enter', key: 'Enter', windowsVirtualKeyCode: 13 });
   await d.sees('안녕하세요');
+  await p.hold(844, 390); await wait(700);
+  expect(await tall() === full && await mobile.run(`document.querySelector('canvas').style.height === ''`), '다 쓰면 화면 크기가 돌아온다');
+  await p.hold(390, 844); await wait(400);
+  const upright = await overlaps(mobile);
+  expect(!upright, `세로에서 네 명 점수판이 겹치지 않는다${upright && `: ${upright}`}`);
+  await p.capture('touch-four-portrait');
+  await p.hold(844, 390); await wait(300);
   expect(true, '채팅을 주고받는다');
   await p.tap('치러 가기');
   await p.sees('일어나기', 8);

@@ -26,3 +26,9 @@ export function openingBalls(kind: GameKind, starter: 0 | 1): Point[] {
   const [white, yellow, ...reds] = SETUPS[kind].balls;
   return starter === 0 ? [white, yellow, ...reds] : [yellow, white, ...reds];
 }
+
+/** 한국식 4구의 초구는 보통 건너편 빨간 공부터 맞힌다. 초구이면 처음 겨냥할 그 공의 번호, 아니면 null */
+export function openingTarget(kind: GameKind, balls: readonly Point[], cue: BallIndex): number | null {
+  if (kind !== 'four') return null;
+  return openingBalls(kind, cue).every((p, i) => p.x === balls[i].x && p.y === balls[i].y) ? 2 : null;
+}

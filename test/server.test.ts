@@ -20,7 +20,7 @@ import { SETUPS } from '../shared/setups.ts';
 
 const OPTIONS = { kind: 'three', seconds: 40, ranked: false, size: 2, team: false, rules: { finish: true, missPenalty: false } } as const;
 const PW = 'pass1234';
-const POSE = { x: 0, y: -1.5, z: 1.6, yaw: 0, pitch: 0, fx: 0, fy: -1.5, cue: null, act: null, left: true };
+const POSE = { x: 0, y: -1.5, z: 1.6, yaw: 0, pitch: 0, fx: 0, fy: -1.5, up: 0, cue: null, act: null, left: true };
 
 /** 가짜 연결. 받은 메시지를 모아 둔다. */
 function client(hub: Hub, ip = '1') {
@@ -303,27 +303,27 @@ describe('온라인 경기', () => {
   });
   it('상대가 아무 공도 못 맞히면 한 번만 도발할 수 있고, 그만큼 제한 시간이 늘어난다', () => {
     const { a, b } = game(), miss = { ...aim(a.state(), 0, Math.PI, 0.3) };
-    b.send({ type: 'taunt' }); // 아직 실수하지 않았다
+    b.send({ type: 'taunt', dance: 'disco' }); // 아직 실수하지 않았다
     a.send({ type: 'shot', shot: miss });
     expect(b.result()!.judgement.foul).toBe('nothing');
-    b.send({ type: 'taunt' }); // 공이 구르는 중
-    a.send({ type: 'taunt' });
+    b.send({ type: 'taunt', dance: 'disco' }); // 공이 구르는 중
+    a.send({ type: 'taunt', dance: 'disco' });
     expect(a.last('taunt')).toBeUndefined();
     vi.advanceTimersByTime(b.result()!.rest + 1000);
-    a.send({ type: 'taunt' }); // 실수한 사람
+    a.send({ type: 'taunt', dance: 'disco' }); // 실수한 사람
     expect(a.last('taunt')).toBeUndefined();
-    b.send({ type: 'taunt' });
+    b.send({ type: 'taunt', dance: 'disco' });
     expect(a.last('taunt').by).toBe(1);
     expect(a.last('presence').clock).toBe(39_000 + TAUNT.time * 1000);
     const count = a.got.length;
-    b.send({ type: 'taunt' });
+    b.send({ type: 'taunt', dance: 'disco' });
     expect(a.got.length).toBe(count);
   });
   it('공이 멈추자마자 도발해도 다음 제한 시간에 더하고, 늦으면 할 수 없다', () => {
     const { a, b } = game();
     a.send({ type: 'shot', shot: aim(a.state(), 0, Math.PI, 0.3) });
     vi.advanceTimersByTime(b.result()!.rest - 1000);
-    b.send({ type: 'taunt' });
+    b.send({ type: 'taunt', dance: 'disco' });
     expect(a.last('taunt').by).toBe(1);
     vi.advanceTimersByTime(1100);
     expect(a.last('presence').clock).toBe(40_000 + TAUNT.time * 1000);
@@ -331,7 +331,7 @@ describe('온라인 경기', () => {
     expect(b.result()!.by).toBe(1);
     const late = b.result()!.judgement.foul === 'nothing';
     vi.advanceTimersByTime(b.result()!.rest + TAUNT.window * 1000 + 100);
-    a.send({ type: 'taunt' });
+    a.send({ type: 'taunt', dance: 'disco' });
     expect(late).toBe(true);
     expect(b.last('taunt').by).toBe(1);
   });
@@ -650,10 +650,10 @@ describe('온라인 경기', () => {
     it('세러머니는 치지 않은 사람 가운데 먼저 누른 한 명만 한다', () => {
       const all = party(3), [a, b, c] = all;
       miss(all);
-      a.send({ type: 'taunt' });
+      a.send({ type: 'taunt', dance: 'disco' });
       expect(b.last('taunt')).toBeUndefined();
-      c.send({ type: 'taunt' }); b.send({ type: 'taunt' });
-      for (const p of all) expect(p.got.filter(m => m.type === 'taunt')).toEqual([{ type: 'taunt', by: 2 }]);
+      c.send({ type: 'taunt', dance: 'disco' }); b.send({ type: 'taunt', dance: 'disco' });
+      for (const p of all) expect(p.got.filter(m => m.type === 'taunt')).toEqual([{ type: 'taunt', by: 2, dance: 'disco' }]);
     });
     it('셋이 한 경기는 따로 세고 1:1 전적은 그대로다', () => {
       const all = party(3), [a, b, c] = all;

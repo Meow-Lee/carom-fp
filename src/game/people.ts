@@ -164,9 +164,9 @@ export class Person {
     this.group.scale.setScalar(this.height / this.natural);
   }
 
-  /** 발의 자리와 바라보는 쪽. 좌표는 three, yaw는 물리와 같다. */
-  place(x: number, z: number, yaw: number): void {
-    this.group.position.set(x, 0, z);
+  /** 발의 자리와 바라보는 쪽, 바닥에서 뜬 높이. 좌표는 three, yaw는 물리와 같다. */
+  place(x: number, z: number, yaw: number, up = 0): void {
+    this.group.position.set(x, up, z);
     this.group.rotation.y = yaw + Math.PI / 2;
   }
 

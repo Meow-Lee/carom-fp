@@ -210,7 +210,7 @@ export class Hub {
       case 'shot': return room?.shot(player.id, msg.shot);
       case 'drink': return room?.drink(player.id);
       case 'chalk': return room?.chalk(player.id);
-      case 'taunt': return room?.taunt(player.id);
+      case 'taunt': return room?.taunt(player.id, msg.dance);
       case 'chat': return room?.chat(player.id, msg.text);
       case 'pose': return room?.pose(player.id, msg.pose);
     }

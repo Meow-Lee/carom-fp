@@ -1,6 +1,7 @@
 // scripts/check-pose.ts가 여는 화면: 상대의 자세를 여러 방향에서 그려 한 장으로 모은다.
 import type { Point } from '../../shared/physics/ball.ts';
 import { minCueLift } from '../../shared/cue-lift.ts';
+import { DANCES } from '../../shared/protocol.ts';
 import type { AvatarPose, Body } from '../../shared/protocol.ts';
 import { SETUPS } from '../../shared/setups.ts';
 import { takeStance } from '../game/bridge.ts';
@@ -30,7 +31,7 @@ const FORMS: Case[] = [
 const W = 430, H = 330;
 type V3 = [number, number, number];
 
-export async function draw(sheet: 'places' | 'motion' | 'heights' | 'mine' | 'forms' | 'swap' | 'hands'): Promise<string> {
+export async function draw(sheet: 'places' | 'motion' | 'heights' | 'mine' | 'forms' | 'swap' | 'hands' | 'dances' | 'chalk'): Promise<string> {
   const canvas = document.createElement('canvas');
   canvas.style.cssText = `position:fixed;left:0;top:0;width:${W}px;height:${H}px`;
   document.body.append(canvas);
@@ -42,7 +43,7 @@ export async function draw(sheet: 'places' | 'motion' | 'heights' | 'mine' | 'fo
   while (!(scene as any).people) await new Promise(ok => setTimeout(ok, 50));
 
   const rows: Case[] = sheet === 'places' ? PLACES : sheet === 'forms' ? FORMS : sheet === 'motion' || sheet === 'swap' ? [PLACES[0]] : [120, 170, 210].flatMap(height => [0, 4].map(i => ({ ...PLACES[i], name: `${height}cm ${PLACES[i].name}`, height })));
-  const views = ['옆', '앞', '위', '뒤'], columns = sheet === 'motion' || sheet === 'swap' ? 8 : sheet === 'mine' ? 3 : sheet === 'hands' ? 6 : views.length, lines = sheet === 'motion' || sheet === 'swap' ? 3 : sheet === 'mine' ? 4 : sheet === 'hands' ? 6 : rows.length;
+  const views = ['옆', '앞', '위', '뒤'], columns = sheet === 'dances' ? 10 : sheet === 'chalk' ? 4 : sheet === 'motion' || sheet === 'swap' ? 8 : sheet === 'mine' ? 3 : sheet === 'hands' ? 6 : views.length, lines = sheet === 'dances' ? DANCES.length : sheet === 'chalk' ? 2 : sheet === 'motion' || sheet === 'swap' ? 3 : sheet === 'mine' ? 4 : sheet === 'hands' ? 6 : rows.length;
   const out = Object.assign(document.createElement('canvas'), { width: columns * W, height: (sheet === 'mine' ? lines + 2 : lines) * H }), c = out.getContext('2d')!;
   c.font = '20px sans-serif'; c.fillStyle = '#fff';
 
@@ -60,7 +61,7 @@ export async function draw(sheet: 'places' | 'motion' | 'heights' | 'mine' | 'fo
     const dir = { x: Math.cos(k.yaw), y: Math.sin(k.yaw) }, lift = minCueLift(T, k.balls, 0, dir, 0, 0), h = k.height ?? 170;
     const feet = standBehind(k.balls[0], k.yaw, T);
     const eye = gap === null ? standingPose(feet, k.yaw, -0.45, h) : stancePose(k.balls[0], k.yaw, h, 1, lift, 0);
-    return { x: eye.x, y: eye.y, z: eye.z, yaw: eye.yaw, pitch: eye.pitch, fx: feet.x, fy: feet.y, act: null, left: k.left, cue: gap === null ? null : { yaw: k.yaw, lift, side: 0, top: 0, gap, body: k.body } };
+    return { x: eye.x, y: eye.y, z: eye.z, yaw: eye.yaw, pitch: eye.pitch, fx: feet.x, fy: feet.y, up: 0, act: null, left: k.left, cue: gap === null ? null : { yaw: k.yaw, lift, side: 0, top: 0, gap, body: k.body } };
   };
   /** seconds 동안 60분의 1초씩 진행한다 */
   const play = (k: Case, p: AvatarPose, seconds: number) => { scene.setRival(1, p); for (let t = 0; t < seconds; t += 1 / 60) { scene.updateRivals(1 / 60, k.balls); scene.updateCrowd(1 / 60, k.balls[0]); } };
@@ -76,7 +77,7 @@ export async function draw(sheet: 'places' | 'motion' | 'heights' | 'mine' | 'fo
     if (spot) {
       rival(175);
       const at = { x: b.x + cos * spot[0] - sin * spot[1], y: b.y + sin * spot[0] + cos * spot[1] }, p = standingPose(at, k.yaw + Math.PI, -0.4, 175);
-      play(k, { x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, fx: at.x, fy: at.y, act: null, cue: null }, 1.5);
+      play(k, { x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, fx: at.x, fy: at.y, up: 0, act: null, cue: null }, 1.5);
       scene.setCamera(eye);
     } else scene.updateCrowd(1, b);
     scene.aimCue(b, k.yaw, lift, 0, 0, 0.05);
@@ -87,7 +88,30 @@ export async function draw(sheet: 'places' | 'motion' | 'heights' | 'mine' | 'fo
     c.drawImage(canvas, x * W, y * H, W, H);
     c.fillText(`${h}cm ${k.name} ${stand.body} ${stand.bridge}${spot ? ' 상대 ' + spot : ''}`, x * W + 8, y * H + 24);
   };
-  if (sheet === 'hands') {
+  if (sheet === 'dances') {
+    // 세러머니마다 0.6초 간격으로 정면에서 본다. 카메라는 처음 바라보던 쪽에 둔다
+    const k = PLACES[0], front = pose(k, null), p = { ...front, yaw: front.yaw + Math.PI, x: front.x - 0.4, fx: front.fx - 0.4 };
+    DANCES.forEach((act, y) => {
+      rival(170); play(k, p, 0.5);
+      for (let x = 0; x < 10; x++) {
+        play(k, { ...p, act }, x === 0 ? 0.75 : 0.6);
+        const from = p.yaw + 0.35, at = { x: p.fx + Math.cos(from) * 2, y: p.fy + Math.sin(from) * 2 };
+        scene.setCamera({ ...at, z: 1.3, yaw: from + Math.PI, pitch: -0.16, fov: 58 });
+        scene.render();
+        c.drawImage(canvas, x * W, y * H, W, H);
+        c.fillText(`${act} ${(0.75 + 0.6 * x).toFixed(1)}초`, x * W + 8, y * H + 24);
+      }
+    });
+  } else if (sheet === 'chalk') {
+    // 초크칠하는 내 화면. 아랫줄은 왼손잡이다
+    const p = standingPose({ x: -2.1, y: -1.2 }, 0.5, -0.4, 170);
+    for (const y of [0, 1]) for (const x of [0, 1, 2, 3]) {
+      scene.setCamera({ ...p, fov: 65 / (x === 3 ? 2 : 1) });
+      scene.setChalk([0.3, 0.45, 0.55, 0.4][x], y === 1);
+      scene.render();
+      c.drawImage(canvas, x * W, y * H, W, H);
+    }
+  } else if (sheet === 'hands') {
     // 큐와 손이 맞닿는 곳을 가까이서 본다. 윗줄은 내 손, 아래는 상대가 받치고 쥔 손과 서서 든 손
     const close = (at: V3, from: V3, x: number, y: number, label: string, fov = 30) => {
       const [dx, dy, dz] = [at[0] - from[0], at[1] - from[1], at[2] - from[2]];
@@ -134,7 +158,7 @@ export async function draw(sheet: 'places' | 'motion' | 'heights' | 'mine' | 'fo
       close(grip, off(0.7, 0.1, 1.1), i * 3, 4, '서서 든 손 앞');
       close(grip, off(0.1, 0.7 * w, 1.1), i * 3 + 1, 4, '서서 든 손 옆');
       close([p.fx, p.fy, 1], off(2.2, 0.5, 1.3), i * 3 + 2, 4, `서서 든 모습 ${gapToBody()}`, 48);
-      for (const [n, act] of (['chalk', 'beer', 'haka'] as const).entries()) { play(k, { ...p, act }, act === 'chalk' ? 1 : 2.2); close([p.fx, p.fy, 1.2], off(1.5, 0.3, 1.4), i * 3 + n, 5, `${act} ${act === 'haka' ? '' : gapToBody()}`, 48); play(k, p, 0.8); }
+      for (const [n, act] of (['chalk', 'beer'] as const).entries()) { play(k, { ...p, act }, act === 'chalk' ? 1 : 2.2); close([p.fx, p.fy, 1.2], off(1.5, 0.3, 1.4), i * 3 + n, 5, `${act} ${gapToBody()}`, 48); play(k, p, 0.8); }
     }
   } else if (sheet === 'mine') {
     [120, 170, 210].forEach((height, i) => mine({ ...PLACES[0], height }, i));

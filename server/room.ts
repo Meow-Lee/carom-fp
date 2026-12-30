@@ -9,7 +9,7 @@ import type { Point } from '../shared/physics/ball.ts';
 import type { Shot } from '../shared/physics/cue.ts';
 import { simulate } from '../shared/physics/simulate.ts';
 import { TAUNT } from '../shared/protocol.ts';
-import type { AvatarPose, Ending, Phase, RoomInfo, RoomOptions, RoomState, ServerMsg } from '../shared/protocol.ts';
+import type { AvatarPose, Dance, Ending, Phase, RoomInfo, RoomOptions, RoomState, ServerMsg } from '../shared/protocol.ts';
 import type { RatingResult, Tally } from '../shared/records.ts';
 import { canTaunt, judge } from '../shared/rules/judge.ts';
 import { applyShot, newMatch, withdraw } from '../shared/rules/match.ts';
@@ -238,11 +238,11 @@ export class Room {
   }
 
   /** 상대가 실수한 직후 한 번 도발한다. 춤추는 동안 제한 시간에서 손해 보지 않게 그만큼 더해 준다. */
-  taunt(id: number): void {
+  taunt(id: number, dance: Dance): void {
     const by = this.slots.findIndex(s => s.player.id === id), now = Date.now();
     if (!this.mock || this.mock.not === by || now < this.mock.from || now > this.mock.until) return;
     this.mock = null;
-    this.all({ type: 'taunt', by });
+    this.all({ type: 'taunt', by, dance });
     if (this.phase === 'rolling') this.bonus = TAUNT.time * 1000;
     const left = this.clock();
     if (left === null) return;

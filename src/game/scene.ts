@@ -5,6 +5,7 @@ import type { Point } from '../../shared/physics/ball.ts';
 import type { Table } from '../../shared/physics/constants.ts';
 import type { BallColor, BallIndex, Setup } from '../../shared/setups.ts';
 import { BENCH, FRIDGE, ROOM, TABLE_EDGE, TABLE_HEIGHT } from './player.ts';
+import { isDance } from '../../shared/protocol.ts';
 import type { AvatarPose } from '../../shared/protocol.ts';
 import { Avatar } from './avatar.ts';
 import type { Stand } from './bridge.ts';
@@ -56,6 +57,9 @@ export class Scene {
   private table: Table | null = null;
   /** 엎드려 겨냥하는 중이면 공까지의 거리 */
   private aiming: number | null = null;
+  /** 그림을 올린 정도(화면 높이에 대한 비율)와 마지막으로 바꾼 때 */
+  private raised = 0;
+  private raisedAt = 0;
   private readonly ahead = new THREE.Vector3();
   private readonly axis = new THREE.Vector3();
   private readonly turn = new THREE.Quaternion();
@@ -144,7 +148,8 @@ export class Scene {
     toThree(p.x, p.y, p.z, this.camera.position);
     this.camera.rotation.set(p.pitch, p.yaw - Math.PI / 2, p.roll ?? 0);
     this.camera.updateMatrixWorld();
-    if (this.camera.fov !== p.fov) { this.camera.fov = p.fov; this.camera.updateProjectionMatrix(); }
+    const fov = widen(p.fov, this.camera.aspect);
+    if (this.camera.fov !== fov) { this.camera.fov = fov; this.camera.updateProjectionMatrix(); }
   }
 
   /** 겨냥 중인 큐: 공의 당점에서 gap만큼 떨어진 곳에 팁을 둔다. */
@@ -234,7 +239,7 @@ export class Scene {
       const [aimTip, aimButt] = p.cue ? this.cuePose(balls[ball], p.cue) : [];
       const { tip, toButt } = avatar.holdCue(aimTip && aimButt ? { tip: aimTip, toButt: aimButt } : null);
       const alpha = avatar.fade(this.blocks(avatar.spots) ? GHOST : 1, dt);
-      cue.visible = p.act !== 'haka' && alpha > 0.6;
+      cue.visible = !isDance(p.act) && alpha > 0.6;
       cue.position.copy(tip);
       cue.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), toButt);
       avatar.fit(tip, toButt);
@@ -305,7 +310,18 @@ export class Scene {
       this.camera.aspect = w / h;
       this.camera.updateProjectionMatrix();
     }
+    this.raise();
     this.renderer.render(this.scene, this.camera);
+  }
+
+  /** 세로 화면에서 엎드리면 아래쪽 버튼에 큐볼이 가리지 않게 그림을 통째로 올린다. 시점을 바꾸지 않으므로 겨냥은 그대로다. */
+  private raise(): void {
+    const now = performance.now(), goal = this.camera.aspect < 1 && this.aiming !== null ? 0.17 : 0;
+    this.raised += (goal - this.raised) * (1 - Math.exp(-(now - this.raisedAt) / 110));
+    this.raisedAt = now;
+    if (Math.abs(goal - this.raised) < 0.002) this.raised = goal;
+    if (this.raised) this.camera.setViewOffset(this.camera.aspect, 1, 0, this.raised, this.camera.aspect, 1);
+    else if (this.camera.view?.enabled) this.camera.clearViewOffset();
   }
 
   private size() {
@@ -314,6 +330,12 @@ export class Scene {
   }
 
   dispose(): void { this.setRivals([]); this.renderer.dispose(); }
+}
+
+/** 세로 화면은 좌우가 좁아 테이블이 잘리므로 위아래 시야를 넓힌다. 너무 넓히면 가운데가 작아져 겨냥하기 어렵다. */
+function widen(fov: number, aspect: number): number {
+  if (aspect >= 1) return fov;
+  return 2 * Math.atan(Math.tan(fov * Math.PI / 360) * Math.min(1.6, aspect ** -0.75)) * 180 / Math.PI;
 }
 
 /** 게임 화면을 만들기 전에 어떤 장치로 그리게 될지 알아본다. */

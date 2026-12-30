@@ -135,7 +135,7 @@ i.none { display: inline-block; width: 0; }
 .book .rivals span { margin-left: 6px; color: #a9b0b5; }
 @media (max-width: 900px) { .book { left: 0; z-index: 1; } }
 
-/* 휴대폰: 가로로 들고 손가락으로 조작한다. 높이가 330px쯤인 화면에 맞춘다 */
+/* 휴대폰: 손가락으로 조작한다. 여기는 높이가 330px쯤인 가로 화면에 맞추고, 세로 화면은 맨 아래에서 바꾼다 */
 .touch, .touch body { overscroll-behavior: none; }
 .touch :is(.menu, .book, .hud) :is(input, textarea, button) { font-size: 16px; } /* 더 작으면 아이폰이 입력할 때 화면을 확대한다 */
 .touch .menu { padding: max(20px, env(safe-area-inset-top)) 20px 28px max(20px, env(safe-area-inset-left)); }
@@ -153,8 +153,17 @@ i.none { display: inline-block; width: 0; }
 .hud button.full { position: absolute; top: 8px; left: calc(var(--l) + 66px); min-height: 40px; padding: 0 9px; }
 .hud button.full svg { display: block; }
 .touch .menu summary { padding: 6px 0; color: #9fe0bd; }
-.pads { position: absolute; left: var(--l); bottom: 12px; width: 44vw; display: flex; flex-wrap: wrap-reverse; gap: 8px; }
-.pads.beside { left: calc(var(--l) + 124px); width: 40vw; }
+/* 왼쪽 아래 112px은 조이스틱이나 겨냥 버튼 자리다 */
+.pads { position: absolute; left: calc(var(--l) + 124px); bottom: 12px; width: 52vw; display: grid; grid-template: repeat(2, 46px) / repeat(4, minmax(0, 1fr)); gap: 8px; }
+.pads.stance { width: auto; right: calc(var(--r) + 224px); }
+.touch .pads.stance button { padding: 0 1px; font-size: clamp(12px, 1.85vw, 16px); }
+.pads.over { grid-template-rows: 46px; }
+.pads button { grid-row: -2; padding: 0 4px; line-height: 1.15; word-break: keep-all; }
+.pads .up { grid-row: -3; }
+.pads .p1 { grid-column: 1; } .pads .p2 { grid-column: 2; } .pads .p3 { grid-column: 3; } .pads .p4 { grid-column: 4; }
+.pads button:disabled { color: #eceae466; background: #10131670; }
+.pads .up:disabled, .pads.over button:disabled { visibility: hidden; }
+.nudges { position: absolute; left: var(--l); bottom: 12px; width: 112px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .stick { position: absolute; left: var(--l); bottom: 12px; width: 112px; height: 112px; display: grid; place-items: center; border: 1px solid #ffffff40; border-radius: 50%; background: #10131680; pointer-events: auto; touch-action: none; }
 .stick i { width: 46px; height: 46px; border-radius: 50%; background: #ffffff70; pointer-events: none; }
 .cue { position: absolute; right: var(--r); top: 56px; bottom: 12px; width: 92px; border: 1px solid #ffffff40; border-radius: 10px; background: #10131680; pointer-events: auto; overflow: hidden; }
@@ -164,8 +173,6 @@ i.none { display: inline-block; width: 0; }
 .cue i::before { height: 74px; border-top: 16px solid #f3efe2; background: #d9b36c; }
 .cue i::after { height: 8px; background: #3b78b8; }
 .cue span { position: absolute; inset: auto 0 10px; text-align: center; }
-.turn { display: none; position: fixed; inset: 0; z-index: 2; place-content: center; justify-items: center; gap: 20px; background: #101316f5; font-size: 18px; pointer-events: auto; }
-@media (orientation: portrait) { .touch .turn { display: grid; } }
 .touch .score { top: 8px; gap: 6px; }
 .touch .hud .score > div { min-width: 150px; padding: 4px 10px; font-size: 13px; }
 .touch .hud .score.many > div { min-width: 0; width: 15vw; }
@@ -193,3 +200,32 @@ i.none { display: inline-block; width: 0; }
 .touch .result h2 { margin: 0 0 4px; font-size: 18px; }
 .touch .hud .result :is(th, td) { padding: 2px 8px; }
 .touch .book { left: 0; z-index: 1; padding: 20px max(20px, env(safe-area-inset-right)) 20px max(20px, env(safe-area-inset-left)); max-width: none; }
+
+/* 세로로 든 휴대폰: 위에는 점수와 알림, 아래 엄지가 닿는 곳에는 조작을 모은다 */
+@media (orientation: portrait) {
+  .touch .hud .score { top: 56px; left: var(--l); right: var(--r); transform: none; }
+  .touch .hud .score > div { min-width: 0; }
+  .touch .hud .score.many { grid-template-columns: 1fr 1fr; }
+  .touch .hud .score.many > div { width: auto; }
+  .touch .hint { top: 122px; left: 16px; right: 16px; }
+  .touch .call { top: 150px; width: max-content; max-width: calc(100vw - 24px); }
+  .touch .alert { top: 150px; width: max-content; max-width: calc(100vw - 24px); }
+  .touch .feed { top: 230px; width: 64vw; }
+  .touch .hud:has(.score.many) .hint { top: 176px; }
+  .touch .hud:has(.score.many) :is(.call, .alert) { top: 204px; }
+  .touch .hud:has(.score.many) .feed { top: 280px; }
+  .touch .feed.typing { top: 8px; width: auto; }
+  .touch .event { bottom: 252px; width: max-content; max-width: calc(100vw - 24px); }
+  .pads { left: var(--l); right: var(--r); bottom: 136px; width: auto; }
+  .pads.stance { grid-template: repeat(3, 46px) / 1fr 1fr; right: calc(var(--r) + 104px); bottom: 164px; }
+  .touch .pads.stance button { font-size: 16px; }
+  .pads.stance .p1 { grid-row: 2; grid-column: 1; } .pads.stance .p2 { grid-row: 2; grid-column: 2; }
+  .pads.stance .p3 { grid-row: 3; grid-column: 1; } .pads.stance .p4 { grid-row: 3; grid-column: 2; }
+  .pads.stance .up { grid-row: 1; } .pads.stance .up.p3 { grid-column: 2; }
+  .pads.over { bottom: 12px; }
+  .cue { top: auto; height: min(42vh, 320px); }
+  /* 속도와 취기는 큐 자리 위로 옮긴다 */
+  .touch .hud:has(.cue) .corner > :is(.speed, span) { position: fixed; right: var(--r); bottom: calc(min(42vh, 320px) + 18px); }
+  .touch .hud:has(.cue) .corner > :is(span, .drunk) { bottom: calc(min(42vh, 320px) + 76px); }
+  .touch .hud .result { top: 56px; width: calc(100vw - 16px); max-height: calc(100% - 136px); padding: 10px; overflow-x: auto; }
+}

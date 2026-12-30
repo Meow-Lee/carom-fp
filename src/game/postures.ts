@@ -8,11 +8,11 @@ export interface Frame {
   dir(right: number, up: number, front: number): THREE.Vector3;
 }
 
-/** x, z는 발의 자리(three), yaw는 물리와 같은 방향 */
-export function frame(x: number, z: number, yaw: number, height: number): Frame {
+/** x, z는 발의 자리(three), yaw는 물리와 같은 방향, up은 발이 바닥에서 뜬 높이(m) */
+export function frame(x: number, z: number, yaw: number, height: number, up = 0): Frame {
   const front = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw)), right = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
   const mix = (r: number, u: number, f: number) => new THREE.Vector3(0, u, 0).addScaledVector(right, r).addScaledVector(front, f);
-  return { at: (r, u, f) => mix(r, u, f).multiplyScalar(height).add(new THREE.Vector3(x, 0, z)), dir: (r, u, f) => mix(r, u, f).normalize() };
+  return { at: (r, u, f) => mix(r, u, f).multiplyScalar(height).add(new THREE.Vector3(x, up, z)), dir: (r, u, f) => mix(r, u, f).normalize() };
 }
 
 /** 발뼈의 높이(키에 대한 비율) */

@@ -66,7 +66,11 @@ await withBrowser('chrome', '1280,900', host => withBrowser('edge', '1280,900', 
   await a.sees('영희 님이 도발합니다');
   await wait(2700);
   await Promise.all([a.capture('rival-haka'), b.capture('my-haka')]);
-  expect((await b.text()).includes('세러머니 중'), '상대가 추는 하카가 보인다');
+  expect((await b.text()).includes('세러머니 중'), '상대가 하는 세러머니가 보인다');
+  expect((await a.text()).includes('움직이면 내 시점으로'), '실수한 사람의 화면도 춤추는 사람을 비춘다');
+  await a.hold('KeyW', 120); await wait(600);
+  expect(!(await a.text()).includes('움직이면 내 시점으로'), '움직이면 내 시점으로 돌아온다');
+  await a.capture('rival-haka-back');
 
   // 초크칠을 거른 방장의 세 번째 샷에서 삑사리를, 이어서 손님에게 난입을 일으킨다
   await b.hold('KeyW', 2100);

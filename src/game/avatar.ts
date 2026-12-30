@@ -1,12 +1,13 @@
 import * as THREE from 'three';
 import type { Point } from '../../shared/physics/ball.ts';
 import type { Table } from '../../shared/physics/constants.ts';
+import { isDance } from '../../shared/protocol.ts';
 import type { AvatarPose } from '../../shared/protocol.ts';
 import { around, takeStance } from './bridge.ts';
 import type { Form, Stand } from './bridge.ts';
 import { toThree } from './coords.ts';
 import { buildBeer, DRINK_TIME } from './drink.ts';
-import { haka } from './haka.ts';
+import { dance, danceTurn } from './dance.ts';
 import type { Hand, Look, People, Person, Posture } from './people.ts';
 import { ANKLE, frame } from './postures.ts';
 import type { Frame } from './postures.ts';
@@ -154,7 +155,7 @@ export class Avatar {
     this.shown = {
       x: mix(s.x, t.x), y: mix(s.y, t.y), z: mix(s.z, t.z), yaw: turn(s.yaw, t.yaw), pitch: mix(s.pitch, t.pitch),
       // 엎드리면 발의 자리가 한 번에 바뀐다. 그 사이는 step이 이어 준다
-      fx: t.cue || s.cue ? t.fx : mix(s.fx, t.fx), fy: t.cue || s.cue ? t.fy : mix(s.fy, t.fy), cue, act: t.act, left: t.left,
+      fx: t.cue || s.cue ? t.fx : mix(s.fx, t.fx), fy: t.cue || s.cue ? t.fy : mix(s.fy, t.fy), up: mix(s.up, t.up), cue, act: t.act, left: t.left,
     };
     this.step(dt, layout);
     this.group.visible = true;
@@ -216,8 +217,8 @@ export class Avatar {
     this.head.rotation.set(p.pitch, p.yaw - Math.PI / 2, 0);
 
     const neck = eye.clone().addScaledVector(forward, -0.1).add(new THREE.Vector3(0, -0.15, 0));
-    const feet = toThree(p.fx, p.fy, 0);
-    const hip = feet.clone().setY(h * 0.53);
+    const feet = toThree(p.fx, p.fy, p.up);
+    const hip = feet.clone().setY(h * 0.53 + p.up);
     // 테이블 안쪽 공을 칠 때는 몸이 늘어나지 않게 엉덩이를 앞으로 옮긴다
     const spine = hip.clone().sub(neck), longest = h * 0.34;
     if (spine.length() > longest) hip.copy(neck).addScaledVector(spine.normalize(), longest);
@@ -240,12 +241,12 @@ export class Avatar {
   }
 
   private fitPerson(person: Person, tip: V, toButt: V): void {
-    const p = this.shown!, h = this.height, feet = toThree(this.root.x, this.root.y, 0), { body, settle } = this;
-    const yaw = body ? p.yaw + Math.atan2(Math.sin(body.facing - p.yaw), Math.cos(body.facing - p.yaw)) * ease(settle / 0.6) : p.yaw;
-    person.place(feet.x, feet.z, yaw);
+    const p = this.shown!, h = this.height, feet = toThree(this.root.x, this.root.y, 0), { body, settle } = this, spin = isDance(p.act) ? danceTurn(p.act, this.acting) : 0;
+    const yaw = body ? p.yaw + Math.atan2(Math.sin(body.facing - p.yaw), Math.cos(body.facing - p.yaw)) * ease(settle / 0.6) : p.yaw + spin;
+    person.place(feet.x, feet.z, yaw, p.up);
     person.animate(this.dt, this.speed, this.backward);
 
-    const f = frame(feet.x, feet.z, p.yaw, h), along = (d: number) => tip.clone().addScaledVector(toButt, d);
+    const f = frame(feet.x, feet.z, p.yaw + spin, h, p.up), along = (d: number) => tip.clone().addScaledVector(toButt, d);
     const kind = p.act ?? 'walk', look = { yaw: p.yaw, pitch: p.pitch };
     // m은 큐를 쥔 쪽. 왼손잡이는 모든 손동작을 좌우로 뒤집는다
     const m = this.side < 0 ? -1 : 1, hands = (support: Hand | null, holding: Hand | null): [Hand | null, Hand | null] => m > 0 ? [support, holding] : [holding, support];
@@ -254,8 +255,11 @@ export class Avatar {
     if (p.act === 'chalk') {
       const rub = 0.006 * Math.sin(this.acting * 14);
       next = { look: { yaw: p.yaw, pitch: -0.35 }, hands: hands({ at: along(0.42), dir: f.dir(0.3 * m, 0, 1), palm: f.dir(m, 0, 0), fist: true }, { at: along(-0.012).addScaledVector(f.dir(m, 0, 0), 0.02 + rub), dir: f.dir(-0.7 * m, 0.1, 0.7), palm: f.dir(0, -1, 0), fist: true }) };
-    } else if (p.act === 'haka') next = haka(f, p.yaw, this.acting);
+    } else if (isDance(p.act)) next = dance(p.act, f, p.yaw + spin, this.acting);
     else if (p.act) next = this.drinking(f, grip, m);
+
+    // 뛰어오르면 무릎을 조금 굽힌다
+    if (p.up > 0.02 && !next.feet) next = { ...next, feet: [f.at(-0.055, ANKLE + p.up * 0.25, -0.03), f.at(0.055, ANKLE + p.up * 0.14, 0.02)] };
 
     if (kind !== this.kind) { this.kind = kind; this.past = this.now; this.blend = 0; }
     this.now = next;
@@ -314,7 +318,7 @@ export class Avatar {
     const p = this.shown!, { x, y } = this.root, cos = Math.cos(p.yaw), sin = Math.sin(p.yaw);
     if (p.act === 'chalk') return { tip: toThree(x + cos * 0.38, y + sin * 0.38, p.z - 0.18), toButt: toThree(cos * 0.1, sin * 0.1, -1).normalize() };
     const out = 0.34 * this.side;
-    return { tip: toThree(x + sin * out + cos * 0.2, y - cos * out + sin * 0.2, 1.42), toButt: new THREE.Vector3(0, -1, 0) };
+    return { tip: toThree(x + sin * out + cos * 0.2, y - cos * out + sin * 0.2, 1.42 + p.up), toButt: new THREE.Vector3(0, -1, 0) };
   }
 
   dispose(): void {

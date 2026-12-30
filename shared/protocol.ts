@@ -15,7 +15,7 @@ import type { Judgement } from './rules/types.ts';
 import type { GameKind } from './setups.ts';
 
 /** 주고받는 형식이 바뀌면 올린다. 배포하기 전에 열어 둔 화면에는 새로고침하라고 알린다 */
-export const VERSION = 3;
+export const VERSION = 4;
 export const PASSWORD_LENGTH = { min: 4, max: 40 };
 export const HEIGHT_RANGE = { min: 120, max: 210 };
 export const TARGET_RANGE = { min: 1, max: 100 };
@@ -49,6 +49,8 @@ export interface AvatarPose {
   x: number; y: number; z: number; yaw: number; pitch: number;
   /** 발 위치 */
   fx: number; fy: number;
+  /** 뛰어올라 발이 바닥에서 뜬 높이 */
+  up: number;
   /** 엎드려 있을 때의 큐. 서 있으면 null */
   cue: { yaw: number; lift: number; side: number; top: number; gap: number; body?: Body } | null;
   /** 왼손으로 치는 사람 */
@@ -56,8 +58,12 @@ export interface AvatarPose {
   /** 서서 하는 동작 */
   act: Act | null;
 }
-export const ACTS = ['chalk', 'beer', 'haka'] as const;
+/** 세러머니의 종류. 버튼을 누른 사람의 브라우저가 무작위로 고른다 */
+export const DANCES = ['haka', 'disco', 'flex', 'chicken', 'archer', 'bow'] as const;
+export type Dance = typeof DANCES[number];
+export const ACTS = ['chalk', 'beer', ...DANCES] as const;
 export type Act = typeof ACTS[number];
+export const isDance = (act: Act | null | undefined): act is Dance => (DANCES as readonly unknown[]).includes(act);
 
 export type ClientMsg =
   /** 처음 쓰는 닉네임이면 새로 만들고, 있는 닉네임이면 비밀번호를 확인한다 */
@@ -81,7 +87,7 @@ export type ClientMsg =
   /** 맥주를 다 마셨음, 초크칠을 끝냈음 */
   | { type: 'drink' }
   | { type: 'chalk' }
-  | { type: 'taunt' }
+  | { type: 'taunt'; dance: Dance }
   | { type: 'chat'; text: string }
   /** 서버가 보낸 beat의 답 */
   | { type: 'beat' }
@@ -158,7 +164,7 @@ export type ServerMsg =
   | { type: 'condition'; conditions: Condition[] }
   /** 받는 사람이 다음에 칠 샷의 난수. 삑사리가 날지 브라우저도 바로 알게 한다 */
   | { type: 'luck'; luck: number }
-  | { type: 'taunt'; by: number }
+  | { type: 'taunt'; by: number; dance: Dance }
   | { type: 'chat'; line: ChatLine }
   /** 들어오거나 다시 접속한 사람에게 보내는 그동안의 채팅 */
   | { type: 'chats'; lines: ChatLine[] }
@@ -207,9 +213,9 @@ function readShot(v: unknown): Shot | null {
 
 function readPose(v: unknown): AvatarPose | null {
   if (!isObj(v)) return null;
-  const { x, y, z, yaw, pitch, fx, fy, act, cue } = v;
-  if (![x, y, fx, fy].every(n => within(n, -10, 10)) || !within(z, 0, 3) || !within(yaw, -1e4, 1e4) || !within(pitch, -2, 2)) return null;
-  const pose = { x, y, z, yaw, pitch, fx, fy, act: ACTS.find(a => a === act) ?? null, cue: null, left: v.left === true } as AvatarPose;
+  const { x, y, z, yaw, pitch, fx, fy, up, act, cue } = v;
+  if (![x, y, fx, fy].every(n => within(n, -10, 10)) || !within(z, 0, 3) || !within(up, 0, 1) || !within(yaw, -1e4, 1e4) || !within(pitch, -2, 2)) return null;
+  const pose = { x, y, z, yaw, pitch, fx, fy, up, act: ACTS.find(a => a === act) ?? null, cue: null, left: v.left === true } as AvatarPose;
   if (cue === null) return pose;
   if (!isObj(cue) || !within(cue.yaw, -1e4, 1e4) || !within(cue.lift, 0, 1.2) || !within(cue.side, -1, 1) || !within(cue.top, -1, 1) || !within(cue.gap, -0.5, 0.5)) return null;
   return { ...pose, cue: { yaw: cue.yaw, lift: cue.lift, side: cue.side, top: cue.top, gap: cue.gap, body: BODIES.find(b => b === cue.body) } };
@@ -227,7 +233,8 @@ export function parseClient(raw: string): ClientMsg | null {
     case 'register': return { type: 'hello', token: '', v: 0 };
     case 'rename': return text(m.nick, 40) ? { type: 'rename', nick: m.nick } : null;
     case 'hello': return m.v !== VERSION ? { type: 'hello', token: '', v: 0 } : text(m.token, 60) ? { type: 'hello', token: m.token, v: VERSION } : null;
-    case 'logout': case 'start': case 'teams': case 'leave': case 'resign': case 'rematch': case 'taunt': case 'drink': case 'chalk': case 'beat': return { type: m.type };
+    case 'logout': case 'start': case 'teams': case 'leave': case 'resign': case 'rematch': case 'drink': case 'chalk': case 'beat': return { type: m.type };
+    case 'taunt': return isDance(m.dance as Act) ? { type: 'taunt', dance: m.dance as Dance } : null;
     // 이모지 하나가 여러 글자로 세어질 수 있어 넉넉히 받고, 방에서 줄인다
     case 'chat': return text(m.text, CHAT.length * 4) ? { type: 'chat', text: m.text } : null;
     case 'feedback': return text(m.text, FEEDBACK.length * 4) && typeof m.touch === 'boolean' ? { type: 'feedback', text: m.text, touch: m.touch } : null;

@@ -4,7 +4,7 @@ import { SETUPS } from '../../shared/setups.ts';
 import type { GameKind } from '../../shared/setups.ts';
 import type { Game, View } from '../game/game.ts';
 import { HEIGHT } from '../game/player.ts';
-import { TOUCH } from '../game/touch.ts';
+import { CAN_FILL, TOUCH } from '../game/touch.ts';
 import { TARGET_RANGE as TARGET } from '../../shared/protocol.ts';
 import type { Net } from '../game/net.ts';
 import { MAX_PLAYERS } from '../../shared/rules/match.ts';
@@ -47,6 +47,7 @@ export function Menu({ game, net, view }: { game: Game; net: Net; view: View }) 
       )}
       {message && <p role="alert">{message}</p>}
       <Choice label="화질" value={settings.quality} options={{ auto: '자동', high: '높음', low: '낮음' }} onChange={quality => game.change({ quality })} />
+      {TOUCH && CAN_FILL && <Choice label="전체 화면 방향" value={settings.turn} options={{ free: '휴대폰대로', landscape: '가로', portrait: '세로' }} onChange={turn => game.change({ turn })} />}
       <Slider label="소리" min={0} max={1} value={settings.volume} onChange={volume => game.change({ volume })} />
       <Feedback net={net} />
       {TOUCH ? <Gestures /> : <Keys />}
@@ -64,9 +65,11 @@ function Gestures() {
         <dt>오른쪽 큐 자리</dt><dd>아래로 당겼다가 위로 밀어 치기. 빨리 밀수록 셉니다</dd>
         <dt>공 그림</dt><dd>끌어서 당점 옮기기, 두 번 누르면 가운데</dd>
         <dt>◀ ▶</dt><dd>누르고 있으면 아주 조금씩 겨냥</dd>
+        <dt>공 바꾸기</dt><dd>4구 초구에서 먼저 맞힐 빨간 공 바꾸기</dd>
         <dt>왼손으로</dt><dd>이번 샷만 손을 바꿔 치기</dd>
         <dt>걸터앉기</dt><dd>자리가 되면 앉거나 다리를 걸치고 치기</dd>
-        <dt>초크칠</dt><dd>일어서서 큐 끝에 초크칠하기</dd>
+        <dt>초크칠 · 점프</dt><dd>일어서서 큐 끝에 초크칠하기 · 뛰어오르기</dd>
+        <dt>세러머니</dt><dd>상대가 실수한 직후. 누를 때마다 다른 동작이 나옵니다</dd>
       </dl>
   );
 }
@@ -77,10 +80,12 @@ function Keys() {
         <dt>WASD</dt><dd>걷기 / 엎드리면 당점 이동</dd>
         <dt>E</dt><dd>엎드리기, 일어나기</dd>
         <dt>Q</dt><dd>초크칠</dd>
+        <dt>Space</dt><dd>점프</dd>
         <dt>1</dt><dd>냉장고 앞에서 맥주 마시기</dd>
-        <dt>T</dt><dd>상대가 실수한 직후 하카 세러머니</dd>
+        <dt>T</dt><dd>상대가 실수한 직후 세러머니. 누를 때마다 다른 동작이 나옵니다</dd>
         <dt>Enter</dt><dd>온라인에서 채팅</dd>
         <dt>X · V</dt><dd>엎드려서: 손 바꾸기 · 걸터앉기나 다리 걸치기</dd>
+        <dt>B</dt><dd>4구 초구: 먼저 맞힐 빨간 공 바꾸기</dd>
         <dt>왼쪽 버튼</dt><dd>누른 채 마우스를 당겼다 밀어 치기</dd>
         <dt>오른쪽 버튼</dt><dd>공을 치지 않는 연습 스트로크</dd>
         <dt>Shift · 휠</dt><dd>세밀하게 겨냥 · 상체 높이</dd>

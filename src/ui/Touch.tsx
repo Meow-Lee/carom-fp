@@ -1,5 +1,6 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import type { PointerEvent, ReactNode } from 'react';
+import { isDance } from '../../shared/protocol.ts';
 import type { Game, View } from '../game/game.ts';
 import type { NetView } from '../game/net.ts';
 import { CAN_FILL, filled, INSTALLED, TOUCH, watchFill } from '../game/touch.ts';
@@ -8,49 +9,56 @@ import { CAN_FILL, filled, INSTALLED, TOUCH, watchFill } from '../game/touch.ts'
 export const BODY = { stand: '서서 치기', sit: '걸터앉기', leg: '다리 걸치기' } as const;
 export const other = (v: View) => v.left ? '오른손으로' : '왼손으로';
 
-/** 휴대폰에서 마우스와 키보드를 대신한다. 지금 할 수 있는 버튼만 보여 준다. */
+/**
+ * 휴대폰에서 마우스와 키보드를 대신한다. 버튼마다 자리가 정해져 있어, 다른 버튼이 생기거나 사라져도 옮겨 다니지 않는다.
+ * 아랫줄은 늘 쓰는 버튼이고, 윗줄은 그때그때 할 일이다.
+ */
 export function Touch({ game, view, n }: { game: Game; view: View; n: NetView }) {
-  const { match } = view, over = match !== null && match.winner !== null, walking = view.mode === 'walk' && !view.act && !view.going;
+  const { match } = view, over = match !== null && match.winner !== null, free = view.mode === 'walk' && !view.act && !view.going;
   const rematch = over && (!view.online || (!n.closed && !n.room?.rematch[view.you]));
-  const roaming = view.mode === 'walk' && view.act !== 'haka' && !over && !view.typing;
+  const stance = view.mode === 'stance', aiming = stance && !view.moving, roaming = !stance && !isDance(view.act) && !over && !view.typing;
+  const last = view.online ? <Pad at={4} on={!n.closed} act={() => game.setTyping(true)}>채팅</Pad>
+    : !match && <Pad at={4} on={!view.stroke} act={() => game.change({ guide: !view.settings.guide })}>{view.settings.guide ? '조준선 끄기' : '조준선'}</Pad>;
   return (
     <>
       <Swipe game={game} />
       {roaming && <Stick game={game} />}
       <button type="button" className="open" onClick={() => game.pause()}>메뉴</button>
       <FullIcon game={game} />
-      {!view.typing && (
-        <div className={roaming ? 'pads beside' : 'pads'}>
-          {rematch && <Pad main act={() => game.again()}>다시 대결</Pad>}
-          {walking && view.near && <Pad main act={() => game.lieDown()}>엎드리기</Pad>}
-          {walking && view.ready && <Pad main={!view.near} act={() => game.goHit()}>치러 가기</Pad>}
-          {view.canTaunt && <Pad main act={() => game.taunt()}>세러머니</Pad>}
-          {view.mode === 'stance' && !view.moving && (
-            <>
-              <Nudge game={game} way={-1} label="왼쪽으로 조금">◀</Nudge>
-              <Nudge game={game} way={1} label="오른쪽으로 조금">▶</Nudge>
-              <Pad act={() => game.rise()}>일어나기</Pad>
-              <Pad act={() => game.swapHand()}>{other(view)}</Pad>
-              {view.nextBody && <Pad act={() => game.swapBody()}>{BODY[view.nextBody]}</Pad>}
-            </>
-          )}
-          {walking && !over && <Pad act={() => game.chalkUp()}>초크칠</Pad>}
-          {walking && view.thirsty && <Pad act={() => game.goDrink()}>맥주</Pad>}
-          {view.online && !n.closed && <Pad act={() => game.setTyping(true)}>채팅</Pad>}
-          {!match && !view.stroke && (
-            <>
-              {view.canUndo && <Pad act={() => game.takeBack()}>되돌리기</Pad>}
-              {walking && <Pad act={() => game.restart()}>처음 배치</Pad>}
-              <Pad act={() => game.change({ guide: !view.settings.guide })}>{view.settings.guide ? '조준선 끄기' : '조준선'}</Pad>
-            </>
-          )}
+      {!view.typing && aiming && (
+        <div className="nudges">
+          <Nudge game={game} way={-1} label="왼쪽으로 조금">◀</Nudge>
+          <Nudge game={game} way={1} label="오른쪽으로 조금">▶</Nudge>
         </div>
       )}
-      {view.mode === 'stance' && !view.moving && <Cue game={game} />}
-      <div className="turn" role="alert">
-        <b>휴대폰을 가로로 돌려 주세요</b>
-        <button type="button" onClick={() => game.pause()}>메뉴</button>
-      </div>
+      {!view.typing && (
+        <div className={over ? 'pads over' : stance ? 'pads stance' : 'pads'}>
+          {over ? rematch && <Pad main at={1} act={() => game.again()}>다시 대결</Pad> : stance ? aiming && (
+            <>
+              <Pad up main at={1} on={view.opening} act={() => game.swapTarget()}>공 바꾸기</Pad>
+              <Pad at={1} act={() => game.rise()}>일어나기</Pad>
+              <Pad at={2} act={() => game.swapHand()}>{other(view)}</Pad>
+              <Pad at={3} on={view.nextBody !== null} act={() => game.swapBody()}>{view.nextBody ? BODY[view.nextBody] : '자세'}</Pad>
+            </>
+          ) : (
+            <>
+              <Pad up main at={1} on={free && view.near} act={() => game.lieDown()}>엎드리기</Pad>
+              <Pad up main={!view.near} at={2} on={free && view.ready} act={() => game.goHit()}>치러 가기</Pad>
+              <Pad at={1} on={free} act={() => game.chalkUp()}>초크칠</Pad>
+              <Pad at={2} on={view.canJump} act={() => game.jump()}>점프</Pad>
+              <Pad at={3} on={free && view.thirsty} act={() => game.goDrink()}>맥주</Pad>
+            </>
+          )}
+          {match ? !stance && <Pad up={!over} main at={3} on={view.canTaunt} act={() => game.taunt()}>세러머니</Pad> : (
+            <>
+              <Pad up at={3} on={view.canUndo && !view.stroke} act={() => game.takeBack()}>되돌리기</Pad>
+              {!stance && <Pad up at={4} on={free} act={() => game.restart()}>처음 배치</Pad>}
+            </>
+          )}
+          {last}
+        </div>
+      )}
+      {aiming && <Cue game={game} />}
     </>
   );
 }
@@ -80,8 +88,9 @@ export function FullScreen({ game }: { game: Game }) {
   );
 }
 
-function Pad({ act, main, children }: { act: () => void; main?: boolean; children: ReactNode }) {
-  return <button type="button" className={main ? 'main' : ''} onClick={act}>{children}</button>;
+/** at은 왼쪽에서 몇 번째 자리인지, up은 윗줄인지. 지금 할 수 없으면 윗줄은 자리만 비워 두고, 아랫줄은 흐리게 둔다. */
+function Pad({ act, at, up, main, on = true, children }: { act: () => void; at: number; up?: boolean; main?: boolean; on?: boolean; children: ReactNode }) {
+  return <button type="button" className={`p${at} ${up ? 'up' : ''} ${main ? 'main' : ''}`} disabled={!on} onClick={act}>{children}</button>;
 }
 
 function Nudge({ game, way, label, children }: { game: Game; way: number; label: string; children: ReactNode }) {

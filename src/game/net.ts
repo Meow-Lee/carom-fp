@@ -5,7 +5,7 @@ import { cleanFeedback } from '../../shared/feedback.ts';
 import { TOUCH } from './touch.ts';
 import type { Condition } from '../../shared/condition.ts';
 import type { Profile, Ranking, Versus } from '../../shared/records.ts';
-import type { AvatarPose, ClientMsg, RoomInfo, RoomState, ServerMsg, ShotResult } from '../../shared/protocol.ts';
+import type { AvatarPose, ClientMsg, Dance, RoomInfo, RoomState, ServerMsg, ShotResult } from '../../shared/protocol.ts';
 
 /** 비밀번호 대신 이 브라우저에만 두는 접속 토큰 */
 const TOKEN_KEY = 'carom.token';
@@ -50,7 +50,7 @@ export interface NetHandlers {
   presence(connected: boolean[], clock: number | null, paused: boolean): void;
   condition(c: Condition[]): void;
   luck(luck: number): void;
-  taunt(by: number): void;
+  taunt(by: number, dance: Dance): void;
   pose(by: number, p: AvatarPose): void;
   chat(line: ChatLine): void;
 }
@@ -225,7 +225,7 @@ export class Net {
       case 'beat': this.send({ type: 'beat' }); return;
       case 'condition': return this.handlers?.condition(m.conditions);
       case 'luck': return this.handlers?.luck(m.luck);
-      case 'taunt': return this.handlers?.taunt(m.by);
+      case 'taunt': return this.handlers?.taunt(m.by, m.dance);
       case 'chat':
         this.set({ chat: [...this.view.chat, { ...m.line, id: this.count++, at: performance.now() }].slice(-CHAT.keep) });
         return this.handlers?.chat(m.line);

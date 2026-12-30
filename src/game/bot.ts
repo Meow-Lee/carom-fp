@@ -1,12 +1,13 @@
 import { CHALK } from '../../shared/chalk.ts';
 import type { Point } from '../../shared/physics/ball.ts';
-import type { AvatarPose, Body } from '../../shared/protocol.ts';
+import { isDance } from '../../shared/protocol.ts';
+import type { AvatarPose, Body, Dance } from '../../shared/protocol.ts';
 import { SETUPS } from '../../shared/setups.ts';
 import type { Plan, Question } from './brain.ts';
 import { riseFrom, takeStance } from './bridge.ts';
 import type { Stand } from './bridge.ts';
 import { CHALK_TIME } from './chalk.ts';
-import { HAKA_TIME } from './haka.ts';
+import { DANCE_TIME, pickDance } from './dance.ts';
 import { eyeHeight, stancePose, WALKWAY } from './player.ts';
 import { Route } from './route.ts';
 
@@ -38,7 +39,8 @@ export class Bot {
   private stand: Stand | null = null;
   /** 이번 샷의 손과 자세 */
   private form: { left: boolean; body: Body } = { left: false, body: 'stand' };
-  private act: { kind: 'chalk' | 'haka'; time: number } | null = null;
+  private act: { kind: 'chalk' | Dance; time: number } | null = null;
+  private danced: Dance | null = null;
   private route: Route | null = null;
   /** 이번 상대 차례에 이미 비켜섰는지 */
   private aside = false;
@@ -54,17 +56,18 @@ export class Bot {
 
   dispose(): void { this.worker.terminate(); }
 
-  /** 상대가 실수했다. */
-  tease(): boolean {
-    if (this.state !== 'idle' || this.act || Math.random() > TAUNTS) return false;
+  /** 상대가 실수했다. 세러머니를 하기로 했으면 그 종류를 돌려준다. */
+  tease(): Dance | null {
+    if (this.state !== 'idle' || this.act || Math.random() > TAUNTS) return null;
     this.route = null;
-    this.act = { kind: 'haka', time: 0 };
-    return true;
+    this.danced = pickDance(this.danced);
+    this.act = { kind: this.danced, time: 0 };
+    return this.danced;
   }
 
   update(dt: number, s: Situation): AvatarPose {
     this.time += dt;
-    if (this.act && (this.act.time += dt) >= (this.act.kind === 'chalk' ? CHALK_TIME : HAKA_TIME)) {
+    if (this.act && (this.act.time += dt) >= (this.act.kind === 'chalk' ? CHALK_TIME : DANCE_TIME)) {
       if (this.act.kind === 'chalk') this.orders.chalk();
       this.act = null;
     }
@@ -77,9 +80,9 @@ export class Bot {
     } else if (this.state === 'follow' && this.time > FOLLOW) { this.enter('idle'); this.form = { left: false, body: 'stand' }; }
 
     if (this.state === 'aim' || this.state === 'follow') return this.stoop(s);
-    const look = this.act?.kind === 'haka' ? s.rival : s.ball, to = heading ?? Math.atan2(look.y - this.at.y, look.x - this.at.x);
+    const look = isDance(this.act?.kind) ? s.rival : s.ball, to = heading ?? Math.atan2(look.y - this.at.y, look.x - this.at.x);
     this.yaw += Math.atan2(Math.sin(to - this.yaw), Math.cos(to - this.yaw)) * Math.min(1, dt * 7);
-    return { ...this.at, z: eyeHeight(BOT_HEIGHT), yaw: this.yaw, pitch: heading === null ? -0.3 : -0.1, fx: this.at.x, fy: this.at.y, cue: null, act: this.act?.kind ?? null, left: this.form.left };
+    return { ...this.at, z: eyeHeight(BOT_HEIGHT), yaw: this.yaw, pitch: heading === null ? -0.3 : -0.1, fx: this.at.x, fy: this.at.y, up: 0, cue: null, act: this.act?.kind ?? null, left: this.form.left };
   }
 
   private enter(state: Bot['state']): void { this.state = state; this.time = 0; }
@@ -122,7 +125,7 @@ export class Bot {
     const gap = !aiming ? -0.12 : left < 0.55 ? 0.05 + 0.13 * Math.min(1, (0.55 - left) / 0.4) : 0.05 + 0.05 * (1 - Math.cos(Math.max(0, time - 0.8) * 2 * Math.PI / 0.75));
     const yaw = p.yaw + wobble, eye = stancePose(s.balls[s.cue], yaw, BOT_HEIGHT, 1, p.lift, 0);
     this.yaw = p.yaw;
-    return { x: eye.x, y: eye.y, z: eye.z, yaw, pitch: eye.pitch, fx: this.at.x, fy: this.at.y, act: null, left: this.form.left, cue: { yaw, lift: p.lift, side: p.side, top: p.top, gap, body: this.form.body } };
+    return { x: eye.x, y: eye.y, z: eye.z, yaw, pitch: eye.pitch, fx: this.at.x, fy: this.at.y, up: 0, act: null, left: this.form.left, cue: { yaw, lift: p.lift, side: p.side, top: p.top, gap, body: this.form.body } };
   }
 
   private go(to: Point, s: Situation): void {

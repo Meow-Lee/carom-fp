@@ -9,13 +9,13 @@ import { cushionContact } from '../../shared/physics/cushion.ts';
 import type { Shot } from '../../shared/physics/cue.ts';
 import type { Gust } from '../../shared/physics/gust.ts';
 import { simulate } from '../../shared/physics/simulate.ts';
-import { BODIES, TAUNT } from '../../shared/protocol.ts';
-import type { Act, AvatarPose, Body, RoomState, ShotResult } from '../../shared/protocol.ts';
+import { BODIES, isDance, TAUNT } from '../../shared/protocol.ts';
+import type { Act, AvatarPose, Body, Dance, RoomState, ShotResult } from '../../shared/protocol.ts';
 import { canTaunt, judge } from '../../shared/rules/judge.ts';
 import { applyShot, MAX_PLAYERS, needsFinish, newMatch } from '../../shared/rules/match.ts';
 import type { Match } from '../../shared/rules/match.ts';
 import type { Judgement } from '../../shared/rules/types.ts';
-import { openingBalls, SETUPS } from '../../shared/setups.ts';
+import { openingBalls, openingTarget, SETUPS } from '../../shared/setups.ts';
 import type { BallIndex, GameKind, Setup } from '../../shared/setups.ts';
 import { Sound } from './audio.ts';
 import { Bot, BOT_HEIGHT } from './bot.ts';
@@ -24,10 +24,10 @@ import { callShot } from './call.ts';
 import type { Call } from './call.ts';
 import { CHALK_STROKES, CHALK_TIME } from './chalk.ts';
 import { CROWD_BLOCKS } from './crowd.ts';
+import { beatsOf, DANCE_TIME, pickDance } from './dance.ts';
 import { DRINK_TIME, GULPS, OPEN_AT } from './drink.ts';
 import { bodiesFor, riseFrom, takeStance } from './bridge.ts';
 import type { Stand } from './bridge.ts';
-import { HAKA_BEATS, HAKA_TIME } from './haka.ts';
 import { playerLooks } from './people.ts';
 import { Playback } from './playback.ts';
 import type { Net } from './net.ts';
@@ -40,7 +40,7 @@ import type { Settings } from './settings.ts';
 import { Route } from './route.ts';
 import { Stroke } from './stroke.ts';
 import { aimGain, cuePixels, LOOK, NUDGE } from './swipe.ts';
-import { Awake, filled, fillScreen, TOUCH, upright } from './touch.ts';
+import { Awake, filled, fillScreen, TOUCH } from './touch.ts';
 
 /** 이 거리 안이면 엎드릴 수 있다(m) */
 const REACH = 1.7;
@@ -51,6 +51,8 @@ const BLUR = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0.3 : 1;
 const POSE_EVERY = 66;
 /** 버튼을 눌러 저절로 걸어갈 때의 속도(m/s) */
 const HURRY = 2.6;
+/** 뛰어오르는 속도(m/s)와 중력. 0.35m쯤 뜬다 */
+const LEAP = 2.6, GRAVITY = 9.8;
 /** 온라인에서 자리마다 처음 서는 곳: 테이블의 네 모서리 바깥 */
 const SPAWNS = [{ x: -2.1, y: -1.5, yaw: 0.62 }, { x: 2.1, y: 1.5, yaw: 0.62 + Math.PI }, { x: -2.1, y: 1.5, yaw: -0.62 }, { x: 2.1, y: -1.5, yaw: Math.PI - 0.62 }];
 
@@ -121,6 +123,12 @@ export interface View {
   typing: boolean;
   /** 그래픽 카드를 쓰지 못하고 CPU로 그리는 중 */
   software: boolean;
+  /** 4구 초구를 겨냥하는 중. 먼저 맞힐 빨간 공을 바꿀 수 있다 */
+  opening: boolean;
+  /** 다른 사람의 세러머니를 비추는 중 */
+  watching: boolean;
+  /** 뛰어오를 수 있음 */
+  canJump: boolean;
   /** 켰을 때만 보이는 성능 정보 */
   stats: string | null;
   settings: Settings;
@@ -182,12 +190,16 @@ export class Game {
   /** 방금 실수한 사람과, 다른 사람이 세러머니를 할 수 있는 때 */
   private mock: { shooter: number; until: number } | null = null;
   /** 다른 사람이 추는 세러머니와 그것을 본 시간(초) */
-  private rivalHaka: { by: number; time: number } | null = null;
+  private rivalDance: { by: number; dance: Dance; time: number; /** 카메라로 비춘다. 움직이면 그만 본다 */ watch: boolean } | null = null;
+  /** 내가 마지막으로 춘 세러머니 */
+  private danced: Dance | null = null;
   /** 누가 빠졌는지처럼 잠시 알리는 말 */
   private news: { text: string; until: number } | null = null;
   /** 세러머니를 할 때 3인칭으로 빠진 정도 0~1과, 그때의 카메라 */
   private outside = 0;
   private stage: Pose | null = null;
+  /** 비추는 사람이 나인지 */
+  private starring = false;
 
   private at: Point = { x: -2.1, y: -1.5 };
   private yaw = 0.62;
@@ -196,6 +208,8 @@ export class Game {
   private height = this.settings.height;
   /** 서서 하는 동작과, 시작한 뒤 지난 시간(초) */
   private act: { kind: Act; time: number } | null = null;
+  /** 뛰어올라 발이 뜬 높이와 올라가는 속도 */
+  private air: { up: number; speed: number } | null = null;
   private bodies: Condition[] = freshBodies();
   /** 다음에 칠 샷의 난수. 온라인에서는 서버가 준다. */
   private luck = Math.random();
@@ -228,12 +242,17 @@ export class Game {
   private route: { path: Route; face: (at: Point) => number; then: () => void } | null = null;
   /** 조이스틱을 민 정도: 오른쪽과 앞, -1~1 */
   private stick: Point = { x: 0, y: 0 };
+  /** 겨냥할 공을 바꿔 돌아가는 중이면 그 방향 */
+  private aimTo: number | null = null;
   /** 누르고 있는 겨냥 버튼의 방향 */
   private nudging = 0;
 
   private keys = new Set<string>();
   private playing = false;
   private typing = false;
+  /** 채팅을 쓰는 동안 붙들어 둔 화면을 놓아 줄 타이머와, 붙들 때의 화면 너비 */
+  private release: ReturnType<typeof setTimeout> | undefined;
+  private heldWidth = 0;
   private scene: Scene;
   private sound = new Sound();
   private canvas: HTMLCanvasElement;
@@ -267,12 +286,15 @@ export class Game {
     document.addEventListener('keydown', e => this.keyDown(e), on);
     document.addEventListener('keyup', e => this.keys.delete(e.code), on);
     addEventListener('blur', () => this.keys.clear(), on);
+    // 쓰는 도중에 휴대폰을 돌리면 붙들고 있던 높이가 맞지 않는다
+    addEventListener('resize', () => { if (innerWidth !== this.heldWidth) this.canvas.style.height = ''; }, on);
     this.frame = requestAnimationFrame(t => { this.last = t; this.tick(t); });
   }
 
   dispose(): void {
     cancelAnimationFrame(this.frame);
     this.stop.abort();
+    clearTimeout(this.release);
     this.awake.set(false);
     this.bot?.dispose();
     this.sound.dispose();
@@ -288,7 +310,7 @@ export class Game {
     if (TOUCH) {
       this.playing = true;
       this.awake.set(true);
-      if (this.settings.full) void fillScreen();
+      if (this.settings.full) void fillScreen(this.settings.turn);
       return this.publish();
     }
     try {
@@ -304,7 +326,7 @@ export class Game {
   toggleFull(): void {
     const full = !filled();
     this.change({ full });
-    if (full) void fillScreen(); else void document.exitFullscreen();
+    if (full) void fillScreen(this.settings.turn); else void document.exitFullscreen();
   }
 
   /** 메뉴를 연다. */
@@ -320,6 +342,7 @@ export class Game {
     saveSettings(this.settings);
     this.sound.volume = this.settings.volume;
     if (patch.quality) this.pickQuality();
+    if (patch.turn && filled()) void fillScreen(patch.turn);
     if (this.settings.kind !== kind && !this.online) this.quit();
     this.publish();
   }
@@ -385,7 +408,7 @@ export class Game {
     this.pending = this.call = this.act = this.lastSpeed = null;
     this.bodies = freshBodies();
     this.quiet = 0;
-    this.mock = this.rivalHaka = this.news = null;
+    this.mock = this.rivalDance = this.news = this.air = null;
     this.scene.crowd.clear();
     this.balls = openingBalls(this.kind, 0);
     this.standUp();
@@ -414,11 +437,11 @@ export class Game {
     net.handlers = {
       state: s => this.roomState(s),
       shot: r => this.roomShot(r),
-      taunt: by => {
+      taunt: (by, dance) => {
         if (!this.online || by === this.online.you) return;
         // 한 사람만 할 수 있으므로 거의 동시에 눌렀으면 늦은 쪽이 그만둔다
-        if (this.act?.kind === 'haka') this.act = null;
-        this.teased(by);
+        if (isDance(this.act?.kind)) this.act = null;
+        this.teased(by, dance);
       },
       condition: c => { this.bodies = c; },
       luck: luck => { this.luck = luck; },
@@ -439,10 +462,12 @@ export class Game {
   }
 
   /** 다른 사람이 세러머니를 시작했다. */
-  private teased(by: number): void {
+  private teased(by: number, dance: Dance): void {
+    const at = this.scene.rivalAt(by), shooter = this.mock?.shooter ?? this.turn, foe = shooter === this.me ? this.at : this.scene.rivalAt(shooter) ?? this.at;
     this.mock = null;
-    this.rivalHaka = { by, time: 0 };
-    this.scene.crowd.react('cheer', HAKA_TIME);
+    this.rivalDance = { by, dance, time: 0, watch: at !== null };
+    if (at) this.setStage(at, Math.atan2(foe.y - at.y, foe.x - at.x), false);
+    this.scene.crowd.react('cheer', DANCE_TIME);
   }
 
   private setClock(ms: number | null, paused: boolean): void {
@@ -479,7 +504,7 @@ export class Game {
       return this.publish();
     }
     this.online.outcome = this.playback = this.pending = null;
-    if (s.phase !== 'over') { this.mock = this.rivalHaka = null; if (this.act?.kind === 'haka') this.act = null; }
+    if (s.phase !== 'over') { this.mock = this.rivalDance = null; if (isDance(this.act?.kind)) this.act = null; }
     this.online.waiting = false;
     this.standUp();
     this.match = s.match;
@@ -522,7 +547,7 @@ export class Game {
     const r = (v: number) => Math.round(v * 1000) / 1000;
     const feet = this.mode === 'stance' && this.stand ? riseFrom(this.stand, this.setup.table, WALKWAY) : this.at;
     const p: AvatarPose = {
-      x: r(pose.x), y: r(pose.y), z: r(pose.z), yaw: r(pose.yaw), pitch: r(pose.pitch), fx: r(feet.x), fy: r(feet.y), act: this.act?.kind ?? null, left: this.mode === 'stance' ? this.left : this.settings.left,
+      x: r(pose.x), y: r(pose.y), z: r(pose.z), yaw: r(pose.yaw), pitch: r(pose.pitch), fx: r(feet.x), fy: r(feet.y), up: r(this.air?.up ?? 0), act: this.act?.kind ?? null, left: this.mode === 'stance' ? this.left : this.settings.left,
       cue: this.mode === 'stance' ? { yaw: r(this.aim), lift: r(this.lift), side: r(this.side), top: r(this.top), gap: r(gap), body: this.stand?.body } : null,
     };
     const text = JSON.stringify(p);
@@ -536,6 +561,7 @@ export class Game {
 
   private setPlaying(on: boolean): void {
     this.playing = on;
+    if (this.typing) this.holdCanvas(false);
     this.typing = false;
     this.nudging = 0;
     this.stick = { x: 0, y: 0 };
@@ -546,10 +572,22 @@ export class Game {
 
   /** 채팅을 쓰는 동안에는 걷기와 단축키, 큐를 멈춘다. 둘러보기만 할 수 있다. */
   setTyping(on: boolean): void {
+    if (on !== this.typing) this.holdCanvas(on);
     this.typing = on;
     this.keys.clear();
     this.stroke.end();
     this.publish();
+  }
+
+  /** 자판이 올라오며 화면 높이를 줄이는 브라우저가 있다. 쓰는 동안 그리는 크기를 붙들어 화면이 납작해지지 않게 한다. */
+  private holdCanvas(on: boolean): void {
+    if (!TOUCH) return;
+    const { canvas } = this;
+    clearTimeout(this.release);
+    if (on) { canvas.style.height ||= `${canvas.clientHeight}px`; this.heldWidth = innerWidth; return; }
+    // 아이폰은 자판이 내려가도 화면이 밀려 올라가 있을 때가 있다
+    scrollTo(0, 0);
+    this.release = setTimeout(() => { canvas.style.height = ''; }, 500); // 자판이 다 내려갈 때까지
   }
 
   // 손가락으로 눌러도 마우스 이벤트가 따라오므로 터치 기기에서는 마우스를 보지 않는다
@@ -570,13 +608,14 @@ export class Game {
   }
 
   private lookAround(right: number, down: number): void {
-    if (this.act?.kind === 'haka' || this.route) return;
+    if (isDance(this.act?.kind) || this.watching || this.route) return;
     this.yaw -= right;
     this.pitch = Math.max(-1.45, Math.min(1.45, this.pitch - down));
   }
 
   private turnAim(right: number, down: number): void {
     if (this.playback || this.follow > 0 || this.typing || this.stroke.kind) return;
+    if (right) this.aimTo = null;
     this.aim -= right;
     this.look = Math.max(-0.5, Math.min(0.6, this.look - down));
     this.updateLift();
@@ -584,7 +623,7 @@ export class Game {
 
   // 다 엎드리기 전에 잡아도 받는다. 화면이 잠깐 멈추면 엎드리는 시간이 늘어나, 기다리게 하면 누른 것이 사라진다
   private grabCue(kind: 'shoot' | 'practice', t: number): void {
-    if (this.playing && this.mode === 'stance' && !this.playback && this.follow <= 0) this.stroke.begin(kind, t);
+    if (this.playing && this.mode === 'stance' && !this.playback && this.follow <= 0) { this.followAim(1); this.stroke.begin(kind, t); }
   }
 
   private moveCue(dy: number, t: number): void {
@@ -629,7 +668,9 @@ export class Game {
   goHit(): void {
     if (!this.ready || this.mode === 'stance') return;
     const { table } = this.setup, ball = this.balls[this.cue], away = (b: Point) => Math.hypot(b.x - ball.x, b.y - ball.y);
-    const target = this.balls.filter((_, i) => i !== this.cue && !(this.kind === 'four' && i < 2)).reduce((a, b) => away(b) < away(a) ? b : a);
+    // 초구는 보통 건너편 빨간 공부터 맞히므로 그쪽을 먼저 본다. 엎드린 뒤 바꿀 수 있다
+    const first = openingTarget(this.kind, this.balls, this.cue);
+    const target = first !== null ? this.balls[first] : this.balls.filter((_, i) => i !== this.cue && !(this.kind === 'four' && i < 2)).reduce((a, b) => away(b) < away(a) ? b : a);
     const aim = Math.atan2(target.y - ball.y, target.x - ball.x);
     this.go([standBehind(ball, aim, table)], at => Math.atan2(ball.y - at.y, ball.x - at.x), () => this.address(aim));
   }
@@ -665,7 +706,28 @@ export class Game {
     this.updateLift();
   }
 
+  private get canRetarget(): boolean { return this.settled && openingTarget(this.kind, this.balls, this.cue) !== null; }
+
+  /** 4구 초구에서 먼저 맞힐 빨간 공을 다른 쪽으로 바꾼다. */
+  swapTarget(): void {
+    if (!this.canRetarget) return;
+    const ball = this.balls[this.cue], now = this.aimTo ?? this.aim;
+    const off = (yaw: number) => Math.abs(Math.atan2(Math.sin(yaw - now), Math.cos(yaw - now)));
+    this.aimTo = [2, 3].map(i => Math.atan2(this.balls[i].y - ball.y, this.balls[i].x - ball.x)).reduce((a, b) => off(b) > off(a) ? b : a);
+  }
+
+  /** 바꾼 공 쪽으로 돌아간다. k가 1이면 바로 마친다. */
+  private followAim(k: number): void {
+    if (this.aimTo === null) return;
+    const left = Math.atan2(Math.sin(this.aimTo - this.aim), Math.cos(this.aimTo - this.aim)), done = k >= 1 || Math.abs(left) < 0.002;
+    this.aim = done ? this.aimTo : this.aim + left * k;
+    if (done) this.aimTo = null;
+    this.updateLift();
+  }
+
   rise(): void { this.standUp(); }
+  /** 제자리나 걷는 중에 뛰어오른다. */
+  jump(): void { if (this.canJump) this.air = { up: 0, speed: LEAP }; }
   chalkUp(): void { this.begin('chalk'); }
   taunt(): void { this.startTaunt(); }
   again(): void { if (this.online) this.online.net.send({ type: 'rematch' }); else this.newMatch(); }
@@ -689,9 +751,11 @@ export class Game {
     if (e.code === 'KeyE') { if (this.mode === 'stance') this.standUp(); else this.address(); }
     if (e.code === 'KeyX') this.swapHand();
     if (e.code === 'KeyV') this.swapBody();
+    if (e.code === 'KeyB') this.swapTarget();
     if (e.code === 'KeyC') { this.side = this.top = 0; this.updateLift(); }
     if (e.code === 'KeyT') this.startTaunt();
     if (e.code === 'KeyQ') this.begin('chalk');
+    if (e.code === 'Space') this.jump();
     if (e.code === 'Digit1' || e.code === 'Numpad1') this.takeBeer();
     if (e.code === 'KeyF') { this.statsOn = !this.statsOn; this.stats = null; this.counted = { frames: 0, since: performance.now() }; }
     if (this.match) {
@@ -716,6 +780,8 @@ export class Game {
     return this.ready && Math.hypot(ball.x - this.at.x, ball.y - this.at.y) <= REACH;
   }
 
+  private get canJump(): boolean { return this.playing && this.mode === 'walk' && this.crouch === 0 && !this.air && !this.route && !isDance(this.act?.kind); }
+
   private get thirsty(): boolean { return canDrink(this.bodies[this.me]) && (this.match?.winner ?? null) === null; }
 
   /** aim을 주면 그 방향을 겨냥해 엎드린다. 없으면 서 있는 쪽에서 공을 본다. */
@@ -729,7 +795,7 @@ export class Game {
     this.aim = aim ?? Math.atan2(ball.y - this.at.y, ball.x - this.at.x);
     this.look = this.side = this.top = 0;
     this.miscue = false;
-    this.stand = this.wish = null;
+    this.stand = this.wish = this.aimTo = null;
     this.left = this.settings.left;
     this.updateLift();
   }
@@ -737,7 +803,7 @@ export class Game {
   private standUp(): void {
     this.stroke.end();
     this.follow = 0;
-    this.route = null;
+    this.route = this.aimTo = null;
     if (this.mode !== 'stance') return;
     this.mode = 'walk';
     if (this.stand) this.at = riseFrom(this.stand, this.setup.table, WALKWAY);
@@ -832,7 +898,8 @@ export class Game {
   private respond(j: Judgement, shooter: number): void {
     const { crowd } = this.scene, foul = canTaunt(j);
     if (this.match && foul) this.mock = { shooter, until: performance.now() + TAUNT.window * 1000 };
-    if (this.bot && foul && shooter === this.me && this.bot.tease()) this.teased(this.bot.seat);
+    const dance = this.bot && foul && shooter === this.me ? this.bot.tease() : null;
+    if (dance) this.teased(this.bot!.seat, dance);
     if (!j.scored && !foul) return;
     crowd.react(j.scored ? 'clap' : 'laugh');
     if (j.scored) this.sound.applause(); else this.sound.laugh();
@@ -845,35 +912,46 @@ export class Game {
 
   private startTaunt(): void {
     if (!this.mockable || this.crouch > 0) return;
-    if (this.online && !this.online.net.send({ type: 'taunt' })) return;
+    const dance = pickDance(this.danced);
+    if (this.online && !this.online.net.send({ type: 'taunt', dance })) return;
+    this.danced = dance;
     const { shooter } = this.mock!;
     this.mock = this.call = null;
     // 상대(없으면 테이블)를 바라보고 춘다
     const face = this.scene.rivalAt(shooter) ?? { x: 0, y: 0 };
     this.yaw = Math.atan2(face.y - this.at.y, face.x - this.at.x);
     this.pitch = -0.1;
-    const { length, width } = this.setup.table, edge = 2 * TABLE_EDGE + 0.1;
-    this.stage = stagePose(this.at, this.yaw, [{ x: 0, y: 0, w: length + edge, d: width + edge }, BENCH, FRIDGE, ...CROWD_BLOCKS]);
-    this.begin('haka');
-    this.scene.crowd.react('cheer', HAKA_TIME);
+    this.setStage(this.at, this.yaw, true);
+    this.begin(dance);
+    this.scene.crowd.react('cheer', DANCE_TIME);
   }
 
-  /** 세러머니를 하는 동안 내 모습을 보여 주고 박자에 맞춰 소리를 낸다. */
-  private playHaka(dt: number, eye: Pose): Pose {
-    const { act } = this, dancing = act?.kind === 'haka';
-    this.outside = Math.max(0, Math.min(1, this.outside + (dancing ? dt : -dt) / 0.4));
-    if (this.rivalHaka !== null) {
-      const { by, time: before } = this.rivalHaka, time = this.rivalHaka.time += dt;
-      this.beat(before, time);
+  /** 춤추는 사람을 정면에서 비출 카메라를 놓는다. */
+  private setStage(at: Point, yaw: number, starring: boolean): void {
+    const { length, width } = this.setup.table, edge = 2 * TABLE_EDGE + 0.1;
+    this.stage = stagePose(at, yaw, [{ x: 0, y: 0, w: length + edge, d: width + edge }, BENCH, FRIDGE, ...CROWD_BLOCKS]);
+    this.starring = starring;
+  }
+
+  /** 다른 사람의 세러머니를 보는 중. 공이 구르거나 내가 엎드려 있거나 다른 동작을 하면 보던 화면을 그대로 둔다. */
+  private get watching(): boolean { return this.rivalDance !== null && this.rivalDance.watch && this.playing && this.mode === 'walk' && this.crouch === 0 && !this.playback && !this.route && !this.act; }
+
+  /** 세러머니를 하는 동안 춤추는 사람을 비추고, 내 것이면 내 모습도 보여 주고 박자에 맞춰 소리를 낸다. */
+  private playDance(dt: number, eye: Pose): Pose {
+    const { act } = this, dancing = isDance(act?.kind) ? act!.kind : null;
+    this.outside = Math.max(0, Math.min(1, this.outside + (dancing || this.watching ? dt : -dt) / 0.4));
+    if (this.rivalDance !== null) {
+      const { by, dance, time: before } = this.rivalDance, time = this.rivalDance.time += dt;
+      this.beat(dance, before, time);
       // 상대가 도중에 그만두면 같이 멈춘다
-      if (time > HAKA_TIME || (time > 0.7 && this.scene.rivalAct(by) !== 'haka')) this.rivalHaka = null;
+      if (time > DANCE_TIME || (time > 0.7 && !isDance(this.scene.rivalAct(by)))) this.rivalDance = null;
     }
-    const body: AvatarPose = { x: eye.x, y: eye.y, z: eye.z, yaw: eye.yaw, pitch: eye.pitch, fx: this.at.x, fy: this.at.y, cue: null, act: dancing ? 'haka' : null };
-    this.scene.setSelf(this.outside > 0.25 ? body : null, this.height, dt);
+    const body: AvatarPose = { x: eye.x, y: eye.y, z: eye.z, yaw: eye.yaw, pitch: eye.pitch, fx: this.at.x, fy: this.at.y, up: this.air?.up ?? 0, cue: null, act: dancing };
+    this.scene.setSelf(this.starring && this.outside > 0.25 ? body : null, this.height, dt);
     return this.outside > 0 && this.stage ? blendPose(eye, this.stage, this.outside) : eye;
   }
 
-  private beat(from: number, to: number): void { for (const b of HAKA_BEATS) if (b.t > from && b.t <= to) this.sound.haka(b.sound); }
+  private beat(dance: Dance, from: number, to: number): void { for (const b of beatsOf(dance)) if (b.t > from && b.t <= to) this.sound.dance(b.sound); }
 
   /** 서 있을 때만 한다. 걷거나 공을 보면서도 할 수 있다. */
   private begin(kind: Act): void {
@@ -901,9 +979,9 @@ export class Game {
       if (act.time >= CHALK_TIME) { this.act = null; this.treat('chalk'); }
       return;
     }
-    if (kind === 'haka') {
-      this.beat(before, act.time);
-      if (act.time >= HAKA_TIME) this.act = null;
+    if (isDance(kind)) {
+      this.beat(kind, before, act.time);
+      if (act.time >= DANCE_TIME) this.act = null;
       return;
     }
     const passed = (at: number) => before < at * DRINK_TIME && act.time >= at * DRINK_TIME;
@@ -912,6 +990,16 @@ export class Game {
     if (act.time < DRINK_TIME) return;
     this.act = null;
     this.treat('drink');
+  }
+
+  private fall(dt: number): void {
+    const { air } = this;
+    if (!air) return;
+    air.up += air.speed * dt - GRAVITY * dt * dt / 2;
+    air.speed -= GRAVITY * dt;
+    if (air.up > 0) return;
+    this.air = null;
+    this.sound.step();
   }
 
   private tick = (now: number): void => {
@@ -926,6 +1014,7 @@ export class Game {
     }
     this.crouch = Math.max(0, Math.min(1, this.crouch + (this.mode === 'stance' ? dt : -dt) / 0.45));
 
+    this.fall(dt);
     this.playAct(dt);
     this.bodies = this.bodies.map(b => sober(b, dt));
     const tall = this.settings.height;
@@ -934,14 +1023,14 @@ export class Game {
 
     const goal = viewOf(this.stand?.body ?? 'stand', this.left), ease = Math.min(1, dt * 7);
     for (const k of ['up', 'back', 'fov', 'roll'] as const) this.sight[k] += (goal[k] - this.sight[k]) * ease;
-    const pose = this.pose(), view = this.playHaka(dt, pose);
+    const pose = this.pose(), view = this.playDance(dt, pose);
     // 온라인에서는 다른 탭에 다녀온 시간만큼 건너뛰어 상대와 맞춘다
     if (this.playback) this.play(this.online ? gap / 1000 : dt, pose);
     this.scene.setCamera(view);
     const tip = this.follow > 0 ? -0.12 * Math.min(1, (0.45 - this.follow) / 0.08) : this.stroke.gap;
     this.scene.setAiming(this.mode === 'stance' ? Math.hypot(pose.x - this.stancePoint.x, pose.y - this.stancePoint.y) : null);
     // 메뉴를 연 동안 AI는 멈춰 기다린다
-    if (this.bot && this.playing && !upright()) this.scene.setRival(this.bot.seat, this.bot.update(dt, this.situation()), this.cue);
+    if (this.bot && this.playing) this.scene.setRival(this.bot.seat, this.bot.update(dt, this.situation()), this.cue);
     if (this.online || this.bot) this.scene.updateRivals(dt, this.playback ? this.from : this.balls);
     if (this.online) this.sendPose(now, pose, tip);
     if (this.mode === 'stance') {
@@ -986,7 +1075,10 @@ export class Game {
     const held = (a: string, b: string) => Number(this.keys.has(a) || this.keys.has(b));
     const forward = held('KeyW', 'ArrowUp') - held('KeyS', 'ArrowDown') + (this.mode === 'walk' ? this.stick.y : 0);
     const right = held('KeyD', 'ArrowRight') - held('KeyA', 'ArrowLeft') + (this.mode === 'walk' ? this.stick.x : 0);
-    if (this.act?.kind === 'haka' && (forward || right)) this.act = null;
+    if (isDance(this.act?.kind) && (forward || right)) this.act = null;
+    // 걷던 중에 시작됐을 수도 있으므로 처음 1초 동안은 움직여도 계속 비춘다
+    if (this.rivalDance && this.rivalDance.time > 1 && (forward || right || this.route || this.act)) this.rivalDance.watch = false;
+    if (this.mode === 'stance') this.followAim(Math.min(1, dt * 7));
     if (this.nudging && this.mode === 'stance') this.turnAim(this.nudging * NUDGE * dt, 0);
     if (this.route) {
       const { path, face, then } = this.route;
@@ -1009,6 +1101,7 @@ export class Game {
   private pose(): Pose {
     const { height } = this;
     const stand = standingPose(this.at, this.yaw, this.pitch, height);
+    stand.z += this.air?.up ?? 0;
     if (this.crouch === 0) return stand;
     return blendPose(stand, stancePose(this.stancePoint, this.aim, height, this.posture, this.lift, this.look, this.sight), this.crouch);
   }
@@ -1056,7 +1149,8 @@ export class Game {
       left: this.left, nextBody: this.nextBody, drunk: Math.ceil(this.bodies[this.me].drunk), thirst: this.bodies[this.me].wait,
       fridge: this.mode === 'walk' && atFridge(this.at),
       match: this.match, finishing: this.match !== null && this.match.winner === null && needsFinish(this.match), call: this.call,
-      notice: this.notice(), canTaunt: this.mockable,
+      notice: this.notice(), canTaunt: this.mockable, canJump: this.canJump,
+      opening: this.canRetarget, watching: this.watching,
       typing: this.typing,
       software: this.scene.software, stats: this.stats, settings: this.settings,
     };
@@ -1064,7 +1158,7 @@ export class Game {
 
   private notice(): string | null {
     if (this.scene.crowd.blowing) return '난입! 구경꾼이 공을 불었습니다';
-    if (this.rivalHaka) return this.online ? `${this.online.names[this.rivalHaka.by]} 님이 도발합니다` : 'AI가 도발합니다';
+    if (this.rivalDance) return this.online ? `${this.online.names[this.rivalDance.by]} 님이 도발합니다` : 'AI가 도발합니다';
     if (this.news && performance.now() < this.news.until) return this.news.text;
     return null;
   }

@@ -4,7 +4,7 @@ import { canTaunt, judge } from '../shared/rules/judge.ts';
 import { applyShot, average, needsFinish, newMatch, ranks, sideName, withdraw } from '../shared/rules/match.ts';
 import type { Match } from '../shared/rules/match.ts';
 import type { Judgement } from '../shared/rules/types.ts';
-import { openingBalls } from '../shared/setups.ts';
+import { openingBalls, openingTarget } from '../shared/setups.ts';
 import { FrameWatch, isSoftware } from '../src/game/quality.ts';
 
 /** 'c'는 큐볼의 쿠션, 숫자는 큐볼이 맞힌 공, 'x'는 다른 공끼리의 충돌과 쿠션 */
@@ -43,6 +43,16 @@ describe('4구 판정', () => {
     for (const s of ['123', '213', '231']) expect(j(s), s).toMatchObject({ scored: false, foul: 'opponent' });
   });
   it('아무 공도 못 맞히면 따로 알린다', () => expect(j('cc').foul).toBe('nothing'));
+  it('초구도 어느 빨간 공부터 맞히든 득점이다', () => { for (const s of ['2cc3', '3cc2']) expect(j(s).scored, s).toBe(true); });
+  it('초구 자리에 놓인 공을 칠 때만 초구다', () => {
+    const start = openingBalls('four', 0), last = openingBalls('four', 1);
+    expect([openingTarget('four', start, 0), openingTarget('four', last, 1)]).toEqual([2, 2]); // 후구도 초구 배치에서 친다
+    expect(openingTarget('four', start, 1)).toBeNull();
+    expect(openingTarget('four', start.with(3, { x: 0, y: 0 }), 0)).toBeNull();
+    expect(openingTarget('three', openingBalls('three', 0), 0)).toBeNull();
+    const [cue, , far, near] = start, away = (p: typeof cue) => Math.hypot(p.x - cue.x, p.y - cue.y);
+    expect(away(far)).toBeGreaterThan(away(near));
+  });
 });
 
 describe('경기 진행', () => {

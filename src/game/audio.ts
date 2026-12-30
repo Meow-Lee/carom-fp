@@ -93,10 +93,15 @@ export class Sound {
     }
   }
 
-  /** 하카: 발 구르기, 손바닥으로 치기, 기합 */
-  haka(sound: 'stomp' | 'slap' | 'shout'): void {
+  /** 세러머니: 발 구르기, 손바닥으로 치기, 기합, 디스코의 북과 심벌, 닭 울음, 활시위를 당기고 놓기 */
+  dance(sound: 'stomp' | 'slap' | 'shout' | 'beat' | 'hat' | 'cluck' | 'draw' | 'twang'): void {
     if (sound === 'stomp') { this.hit(62, 0.25, 180, 0.9, 0); this.hit(110, 0.1, 500, 0.4, 0); this.hit(420, 0.08, 800, 0.25, 0); }
     else if (sound === 'slap') this.hit(0, 0.07, 1700, 0.6, 0);
+    else if (sound === 'beat') { this.hit(70, 0.18, 220, 0.7, 0); this.hit(480, 0.05, 900, 0.22, 0); }
+    else if (sound === 'hat') this.hit(0, 0.06, 6500, 0.35, 0);
+    else if (sound === 'cluck') { this.voice(430, 620, 0.08, 1300, 0.3, 0, 0); this.voice(520, 900, 0.14, 1700, 0.34, 0, 0.11); }
+    else if (sound === 'draw') this.hit(0, 0.5, 700, 0.18, 0);
+    else if (sound === 'twang') { this.hit(330, 0.3, 1400, 0.4, 0); this.hit(495, 0.16, 2400, 0.25, 0); this.hit(0, 0.18, 3200, 0.2, 0, 0.03); }
     else for (const pitch of [118, 142]) this.voice(pitch * 1.25, pitch * 0.8, 0.42, 720, 0.4, 0, 0);
   }
 

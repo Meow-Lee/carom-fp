@@ -29,6 +29,8 @@ export interface Settings {
   guide: boolean;
   /** 휴대폰에서 시작할 때 전체 화면으로 바꾼다 */
   full: boolean;
+  /** 전체 화면일 때의 방향. free는 휴대폰을 든 대로 */
+  turn: 'free' | 'landscape' | 'portrait';
 }
 
 export const clampTarget = (v: number) => Math.round(Math.min(TARGET.max, Math.max(TARGET.min, v)));
@@ -57,6 +59,7 @@ export function loadSettings(): Settings {
     volume: num(s.volume, 0, 1, 0.7),
     guide: s.guide === true,
     full: s.full !== false,
+    turn: s.turn === 'landscape' || s.turn === 'portrait' ? s.turn : 'free',
   };
 }
 
