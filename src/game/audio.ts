@@ -4,24 +4,59 @@ import type { SimEvent } from '../../shared/physics/simulate.ts';
 export class Sound {
   volume = 0.7;
   // 만드는 데 0.3초쯤 걸리므로 시작 버튼을 누르기 전에 미리 준비한다
-  private readonly ctx = new AudioContext();
+  private ctx = new AudioContext();
   private readonly noise = this.ctx.createBuffer(1, this.ctx.sampleRate * 0.2, this.ctx.sampleRate);
+  private readonly off = new AbortController();
+  private unlocked = false;
+  /** 마지막으로 소리 시계가 간 것을 본 때(ms)와 그 시계(초) */
+  private alive = { at: 0, time: -1 };
+  private patience = 1000;
 
   constructor() {
     const data = this.noise.getChannelData(0);
     for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+    this.watch();
+    // 휴대폰은 화면이 잠기거나 전화가 오거나 다른 앱에 다녀오면 소리를 멈추고, 저절로 다시 켜 주지 않는다
+    const { signal } = this.off, back = () => this.wake();
+    for (const press of ['pointerup', 'touchend', 'click', 'keydown']) window.addEventListener(press, () => this.unlock(), { signal, capture: true, passive: true });
+    document.addEventListener('visibilitychange', back, { signal });
+    window.addEventListener('pageshow', back, { signal });
   }
 
-  /** 브라우저는 사용자가 누른 뒤에만 소리를 허용한다. */
-  unlock(): void { void this.ctx.resume(); }
+  /** 브라우저는 사용자가 누른 뒤에만 소리를 허용한다. 누를 때마다 불러 꺼져 있으면 다시 켠다. */
+  unlock(): void {
+    this.unlocked = true;
+    const now = performance.now(), time = this.ctx.currentTime;
+    if (time !== this.alive.time) { this.alive = { at: now, time }; this.patience = 1000; }
+    else if (now - this.alive.at > this.patience) this.renew(now);
+    this.wake();
+  }
 
-  dispose(): void { void this.ctx.close(); }
+  dispose(): void { this.off.abort(); void this.ctx.close(); }
+
+  private wake(): void { if (this.unlocked && !document.hidden && this.ctx.state !== 'running' && this.ctx.state !== 'closed') this.ctx.resume().catch(() => {}); }
+
+  private watch(): void { this.ctx.addEventListener('statechange', () => this.wake(), { signal: this.off.signal }); }
+
+  /** 아이폰은 켜 달라고 해도 안 켜지거나, 켜졌다면서 시계가 멈춰 있을 때가 있다. 그러면 새로 만든다. 만들 때 멈칫하므로 안 될수록 뜸하게 한다. */
+  private renew(now: number): void {
+    const old = this.ctx;
+    this.ctx = new AudioContext();
+    this.watch();
+    this.alive = { at: now, time: this.ctx.currentTime };
+    this.patience *= 2;
+    old.close().catch(() => {});
+  }
 
   /** pan은 왼쪽 -1에서 오른쪽 1, distance는 듣는 사람까지의 거리(m) */
   event(e: SimEvent, pan: number, distance: number): void {
     const near = 1 / (1 + distance * 0.5);
     if (e.type === 'ball') this.hit(2600, 0.05, 3500, Math.min(1, e.speed / 3) * near, pan);
-    else if (e.type === 'cushion') this.hit(110, 0.12, 350, Math.min(1, e.speed / 4) * 0.8 * near, pan);
+    else if (e.type === 'cushion') {
+      const level = Math.min(1, e.speed / 4) * 0.8 * near;
+      this.hit(110, 0.12, 350, level, pan);
+      this.hit(480, 0.05, 750, level * 0.35, pan); // 휴대폰 스피커는 낮은 소리를 거의 못 내므로 중간 음을 섞는다
+    }
   }
 
   cue(speed: number, miscue: boolean): void {
@@ -44,7 +79,7 @@ export class Sound {
   /** 채팅이 왔다 */
   pop(): void { this.hit(1250, 0.07, 3000, 0.14, 0); }
 
-  step(): void { this.hit(90, 0.07, 300, 0.25, 0); }
+  step(): void { this.hit(90, 0.07, 300, 0.25, 0); this.hit(420, 0.06, 750, 0.16, 0); }
 
   /** 구경꾼이 입으로 부는 소리 */
   blow(): void { this.hit(0, 1.3, 900, 0.4, 0); this.hit(0, 1.1, 2600, 0.14, 0); }
@@ -60,7 +95,7 @@ export class Sound {
 
   /** 하카: 발 구르기, 손바닥으로 치기, 기합 */
   haka(sound: 'stomp' | 'slap' | 'shout'): void {
-    if (sound === 'stomp') { this.hit(62, 0.25, 180, 0.9, 0); this.hit(110, 0.1, 500, 0.4, 0); }
+    if (sound === 'stomp') { this.hit(62, 0.25, 180, 0.9, 0); this.hit(110, 0.1, 500, 0.4, 0); this.hit(420, 0.08, 800, 0.25, 0); }
     else if (sound === 'slap') this.hit(0, 0.07, 1700, 0.6, 0);
     else for (const pitch of [118, 142]) this.voice(pitch * 1.25, pitch * 0.8, 0.42, 720, 0.4, 0, 0);
   }

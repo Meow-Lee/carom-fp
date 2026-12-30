@@ -14,12 +14,19 @@ const { expect, finish } = checklist(110);
 const OWNER_CODE = 'AAAA-1111-AAAA-1111-AAAA';
 const app = live ? { url: live, close: async () => {} } : await startApp({ port: 0, host: '127.0.0.1', dev: true, db: ':memory:', ownerHash: hashCode(OWNER_CODE) });
 
+/** 게임이 만든 소리 장치와, 장치마다 낸 소리의 수를 센다. */
+const LISTEN = `{
+  const all = window.sounds = [];
+  window.AudioContext = class extends AudioContext { played = 0; constructor(...a) { super(...a); all.push(this); } };
+  window.AudioBufferSourceNode = class extends AudioBufferSourceNode { start(...a) { super.start(...a); this.context.played++; } };
+}`;
 /** 휴대폰처럼 보이게 하고 손가락으로 누르고 민다. */
 async function phone(page: Page, width: number, height: number) {
   const { send, run } = page, u = user(page, shots);
   const hold = (w: number, h: number) => send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 3, mobile: true, screenOrientation: w > h ? { type: 'landscapePrimary', angle: 90 } : { type: 'portraitPrimary', angle: 0 } });
   await hold(width, height);
   await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: LISTEN });
   const touch = (type: string, points: { x: number; y: number }[]) => send('Input.dispatchTouchEvent', { type, touchPoints: points });
   const box = (what: string): Promise<{ x: number; y: number; w: number; h: number }> => until(() => run(`{ const e = ${what}; if (e) { if (e.closest('.menu')) e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); ({ x: r.x, y: r.y, w: r.width, h: r.height }) } }`));
   const button = (label: string) => `[...document.querySelectorAll('button')].find(b => (b.textContent || b.ariaLabel) === '${label}' && b.checkVisibility())`;
@@ -72,6 +79,15 @@ const alone = withBrowser('chrome', '1000,800', async page => {
   await p.tap('메뉴'); await p.tap('연습 시작'); await p.sees('흰 공을 칠 차례'); await full(true);
   await p.tap('전체 화면 끄기'); await full(false);
   expect(true, '경기 화면에서도 전체 화면을 켜고 끈다');
+  // 전화가 오거나 화면이 잠겨 소리가 멈춘 것처럼 한다
+  const playing = () => until(() => page.run(`sounds.at(-1).state === 'running'`));
+  await playing();
+  await page.run(`sounds.at(-1).suspend()`); await playing();
+  expect(await page.run('sounds.length') === 1, '소리가 멈추면 다시 켠다');
+  await page.run(`{ const s = sounds.at(-1); s.resume = () => new Promise(() => {}); s.suspend(); }`);
+  await p.press(333, 90, 30); await wait(1100); await p.press(333, 90, 30);
+  await playing();
+  expect(await page.run(`sounds.length === 2 && sounds[0].state === 'closed'`), '눌러도 켜지지 않으면 소리 장치를 새로 만든다');
   await clean('서 있을 때');
   await p.capture('touch-walk');
   // 조이스틱으로 공 가까이 걸어가 그 자리에서 엎드린다
@@ -105,6 +121,7 @@ const alone = withBrowser('chrome', '1000,800', async page => {
   await p.shoot(9);
   expect(/방금 샷 [\d.]+ m\/s/.test(await p.text()), `당겼다가 밀어 친다: ${await p.text()}`);
   await wait(700);
+  expect(await page.run('sounds.at(-1).played > 0'), '새로 만든 장치로 소리를 낸다');
   await p.capture('touch-rolling');
   await p.sees('되돌리기');
   await p.tap('되돌리기');
