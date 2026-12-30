@@ -57,6 +57,7 @@ const alone = withBrowser('chrome', '1000,800', async page => {
   const p = await phone(page, 667, 375), clean = async (when: string) => { const bad = await overlaps(page); expect(!bad, `작은 화면에서 겹치지 않는다(${when})${bad && `: ${bad}`}`); };
   await p.open(app.url, { kind: 'three' });
   await p.capture('touch-menu');
+  expect(await page.run(`[...document.querySelectorAll('.menu fieldset label')].every(l => l.getBoundingClientRect().width > l.getBoundingClientRect().height)`), '메뉴의 고르는 글자가 세로로 꺾이지 않는다');
   expect(!(await p.text()).includes('WASD') && (await p.text()).includes('화면 밀기'), '메뉴에 손동작을 알려 준다');
   expect(!/삑사리|난입/.test(await p.text()), '메뉴에서 돌발 상황을 미리 알려 주지 않는다');
   const full = (on: boolean) => until(() => page.run(`!!document.fullscreenElement === ${on}`));
@@ -81,7 +82,7 @@ const alone = withBrowser('chrome', '1000,800', async page => {
   await page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   await clean('공 가까이');
   await p.tap('엎드리기');
-  await p.sees('일어나기', 8); await wait(600);
+  await p.sees('일어나기', 8); // 다 엎드릴 때까지 기다리지 않고 눌러도 바뀌어야 한다
   await p.tap('왼손으로');
   await until(() => page.run(`!!(${p.button('오른손으로')})`));
   await wait(500);

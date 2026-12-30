@@ -582,8 +582,9 @@ export class Game {
     this.updateLift();
   }
 
+  // 다 엎드리기 전에 잡아도 받는다. 화면이 잠깐 멈추면 엎드리는 시간이 늘어나, 기다리게 하면 누른 것이 사라진다
   private grabCue(kind: 'shoot' | 'practice', t: number): void {
-    if (this.playing && this.mode === 'stance' && this.crouch >= 1 && !this.playback && this.follow <= 0) this.stroke.begin(kind, t);
+    if (this.playing && this.mode === 'stance' && !this.playback && this.follow <= 0) this.stroke.begin(kind, t);
   }
 
   private moveCue(dy: number, t: number): void {
@@ -646,7 +647,8 @@ export class Game {
     this.route = { path: new Route([this.at, ...stops], this.setup.table, HURRY), face, then };
   }
 
-  private get settled(): boolean { return this.mode === 'stance' && this.crouch >= 1 && !this.stroke.kind && !this.playback && this.follow <= 0; }
+  /** 손이나 자세를 바꿀 수 있음. 엎드리는 중에도 된다 */
+  private get settled(): boolean { return this.mode === 'stance' && !this.stroke.kind && !this.playback && this.follow <= 0; }
 
   /** 큐를 다른 손으로 바꿔 쥔다. 이번 샷에만 쓴다. */
   swapHand(): void {
