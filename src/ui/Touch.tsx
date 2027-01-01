@@ -1,5 +1,5 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
-import type { MouseEvent, PointerEvent, ReactNode, TouchEvent } from 'react';
+import type { CSSProperties, MouseEvent, PointerEvent, ReactNode, TouchEvent } from 'react';
 import { isDance } from '../../shared/protocol.ts';
 import type { Game, View } from '../game/game.ts';
 import type { NetView } from '../game/net.ts';
@@ -58,7 +58,7 @@ export function Touch({ game, view, n }: { game: Game; view: View; n: NetView })
           {last}
         </div>
       )}
-      {aiming && <Cue game={game} />}
+      {aiming && <Cue game={game} tip={view.tip} />}
     </>
   );
 }
@@ -185,7 +185,7 @@ function Stick({ name, label, move: push, tap }: { name: string; label: string; 
 }
 
 /** 큐 자리. 아래로 당겼다가 위로 밀면 친다. 밀지 않고 떼면 그만둔다. */
-function Cue({ game }: { game: Game }) {
+function Cue({ game, tip }: { game: Game; /** 큐 끝의 색 */ tip: string }) {
   const last = useRef<{ id: number; y: number; from: number } | null>(null), grip = useRef<HTMLElement>(null);
   const show = (dy: number) => { if (grip.current) grip.current.style.transform = `translateY(${dy}px)`; };
   const down = (e: PointerEvent) => {
@@ -210,7 +210,7 @@ function Cue({ game }: { game: Game }) {
   };
   return (
     <div className="cue" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
-      <i ref={grip} />
+      <i ref={grip} style={{ '--tip': tip } as CSSProperties} />
       <span>당겼다가<br />밀어 치기</span>
     </div>
   );

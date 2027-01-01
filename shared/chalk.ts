@@ -11,6 +11,9 @@ export const CHALK = {
   drunk: 0.5,
 } as const;
 
+/** 큐 끝의 초크가 옅어진 정도 0~1. 확률이 가장 높아질 때 다 바랜다. 말로는 알려 주지 않고 색으로만 보인다. */
+export const faded = (c: Condition): number => Math.min(1, c.worn / (CHALK.worst - 1));
+
 /** 이번 샷이 삑사리가 날 확률 0~1. 가운데에서 멀리 칠수록 위험하다. */
 export function slipChance(c: Condition, side: number, top: number): number {
   const wear = Math.min(1, Math.max(0, (c.worn + 1 - CHALK.safe) / (CHALK.worst - CHALK.safe)));

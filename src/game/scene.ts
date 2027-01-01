@@ -23,6 +23,7 @@ import type { Pose } from './player.ts';
 import { BOARD, BoardView } from './board.ts';
 import type { Match } from '../../shared/rules/match.ts';
 import { widen } from './shapes.ts';
+import { paintTip, TIP } from './tip.ts';
 import type { BallView } from './playback.ts';
 import { isSoftware } from './quality.ts';
 import { ballTexture, clothTexture, clothWeave, diamondChart, floorTexture, paint, panelTexture, poster, SCONCE, shade, wallTexture, woodGloss, woodTexture } from './textures.ts';
@@ -205,7 +206,14 @@ export class Scene {
     });
   }
 
-  setChalk(progress: number | null, left: boolean): void { this.chalk.update(progress, left); }
+  /** faded는 큐 끝의 초크가 옅어진 정도다. 문지르는 동안 다시 짙어진다. */
+  setChalk(progress: number | null, left: boolean, faded: number): void { this.chalk.update(progress, left, faded); }
+
+  /** 사람마다 큐 끝의 초크가 옅어진 정도. 번호는 경기의 자리고, me는 나다. */
+  setTips(faded: readonly number[], me: number): void {
+    paintTip(this.cue, faded[me] ?? 0);
+    for (const r of this.rivals) paintTip(r.cue, faded[r.seat] ?? 0);
+  }
 
   setDrink(progress: number | null): void { this.drink.update(progress); }
 
@@ -660,13 +668,15 @@ function buildCue(): THREE.Group {
   const g = new THREE.Group();
   // y = 0이 팁, +y가 손잡이 쪽
   const radius = (y: number) => TIP_RADIUS + (BUTT_RADIUS - TIP_RADIUS) * y / CUE_LENGTH;
-  const part = (from: number, to: number, color: string, roughness: number, varnish = 0) => {
+  const part = (from: number, to: number, color: THREE.ColorRepresentation, roughness: number, varnish = 0) => {
     const m = new THREE.Mesh(new THREE.CylinderGeometry(radius(to), radius(from), to - from, 24), varnish ? glossy('far', 0.4, { color, roughness, specularIntensity: 0.4, clearcoat: varnish, clearcoatRoughness: 0.08 }) : new THREE.MeshStandardMaterial({ color, roughness }));
     m.position.y = (from + to) / 2;
     m.castShadow = true;
     g.add(m);
+    return m;
   };
-  part(0, 0.008, '#2f6fb3', 0.9);
+  part(0, 0.008, '#ffffff', 0.9).name = TIP;
+  paintTip(g, 0);
   part(0.008, 0.025, '#f2eee2', 0.4);
   part(0.025, 0.7, '#d9b27a', 0.45, 0.35);
   part(0.7, 0.72, '#c9a227', 0.25);

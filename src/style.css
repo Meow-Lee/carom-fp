@@ -202,7 +202,7 @@ i.none { display: inline-block; width: 0; }
 .cue i { position: absolute; left: 50%; top: 22%; width: 14px; height: 200%; margin-left: -7px; border-radius: 7px; background: #5a2f22; overflow: hidden; }
 .cue i::before, .cue i::after { content: ''; position: absolute; inset: 0 0 auto; }
 .cue i::before { height: 74px; border-top: 16px solid #f3efe2; background: #d9b36c; }
-.cue i::after { height: 8px; background: #3b78b8; }
+.cue i::after { height: 8px; background: var(--tip); }
 .cue span { position: absolute; inset: auto 0 10px; text-align: center; }
 .touch .score { top: 8px; gap: 6px; }
 .touch .hud .score > div { min-width: 150px; padding: 4px 10px; font-size: 13px; }

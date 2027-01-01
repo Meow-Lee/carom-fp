@@ -1,10 +1,18 @@
 import * as THREE from 'three';
 import type { Arm, ArmModel, Grip, Tint } from './arm.ts';
 import { ease } from './shapes.ts';
+import { paintTip } from './tip.ts';
 
 /** 초크칠에 걸리는 시간(초)과 문지르는 횟수 */
 export const CHALK_TIME = 2;
-export const CHALK_STROKES = 5;
+export const CHALK_STROKES = 3;
+
+/** 손목을 비튼 횟수. 비트는 쪽이 바뀔 때마다 하나씩 는다. 첫 번과 마지막 번은 반만 비튼다 */
+export const CHALK_TURNS = CHALK_STROKES * 2 + 1;
+export function chalkTurns(time: number): number {
+  const rub = Math.min(1, (time / CHALK_TIME - 0.2) / 0.6);
+  return rub <= 0 ? 0 : Math.floor(rub * CHALK_STROKES * 2 + 0.5) + 1;
+}
 const DUST = 40;
 /** 손을 큐 둘레로 돌려, 손가락이 왼쪽을 향하고 팔이 오른쪽 아래에서 올라오게 하는 각도 */
 const FACING = 1.3;
@@ -43,7 +51,7 @@ export class ChalkView {
   }
 
   /** progress는 0에서 1. null이면 숨긴다. */
-  update(progress: number | null, left = false): void {
+  update(progress: number | null, left = false, faded = 0): void {
     this.group.visible = progress !== null;
     if (progress === null) return;
     if (this.tint) this.arm!.wear(this.tint, left);
@@ -55,6 +63,7 @@ export class ChalkView {
 
     // 문지르는 동안 손목을 좌우로 비틀고, 초크를 팁에 조금씩 눌렀다 뗀다
     const rub = Math.min(1, Math.max(0, (progress - 0.2) / 0.6)), wave = rub * CHALK_STROKES * Math.PI * 2;
+    paintTip(this.cue, faded * (1 - rub));
     const active = rub > 0 && rub < 1 ? 1 : 0;
     this.hand.rotation.y = FACING + Math.sin(wave) * 0.55 * active;
     this.hand.position.set(Math.cos(wave) * 0.002 * active, -0.0015 * active * (1 + Math.cos(wave)) / 2 - 0.05 * (1 - ease((progress - 0.08) / 0.12)), Math.sin(wave) * 0.002 * active);

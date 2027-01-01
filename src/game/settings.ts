@@ -16,7 +16,7 @@ export interface Settings {
   left: boolean;
   /** 종목별 목표: 성공 횟수. 4구 화면에는 10을 곱해 보여 준다. */
   target: Record<GameKind, number>;
-  /** AI 대전에서 상대 없이 혼자 친다 */
+  /** mode가 ai일 때 상대 없이 혼자 친다. 메뉴에서는 따로 고르는 방식으로 보인다 */
   solo: boolean;
   /** AI 상대의 실력 */
   level: Level;

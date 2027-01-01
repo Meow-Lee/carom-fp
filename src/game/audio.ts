@@ -123,8 +123,32 @@ export class Sound {
     if (miscue) this.voice(1900, 1150, 0.16, 2600, 0.12, 0, 0.01); // 삑
   }
 
-  /** 초크를 한 번 문지르는 소리 */
-  chalk(): void { this.hit(0, 0.26, 4200, 0.16, 0.15); }
+  /**
+   * 초크를 한 번 비트는 소리. 실제 녹음처럼 높은 쪽(7~10kHz)이 센 마른 소리가 커지다가 끝에서 턱 걸린다.
+   * back은 되돌려 비틀 때, whole이 아니면 반만 비튼 짧은 소리다.
+   */
+  chalk(back: boolean, whole: boolean): void {
+    const { ctx } = this, gain = 0.027 * this.volume;
+    if (ctx.state !== 'running' || gain === 0) return;
+    const rate = ctx.sampleRate, long = whole ? 0.19 : 0.11, n = Math.round(long * rate), buffer = ctx.createBuffer(1, n, rate), data = buffer.getChannelData(0);
+    // 가루가 부서지는 알갱이: 불쑥 튀었다가 곧 사그라든다
+    const fall = Math.exp(-1 / (0.0011 * rate)), caught = 0.84 + Math.random() * 0.08;
+    let grain = 0;
+    for (let i = 0; i < n; i++) {
+      const t = i / n, swell = Math.sin(Math.PI * t ** 1.7) ** 1.3;
+      if (Math.random() < 1100 / rate) grain += Math.random() ** 4 * 3;
+      grain *= fall;
+      const snap = t > caught ? 2.4 * Math.exp(-(t - caught) * long / 0.006) : 0;
+      data[i] = (Math.random() * 2 - 1) * (swell * (0.3 + grain) + snap * (0.4 + grain)) * Math.min(1, (n - i) / 200);
+    }
+    const src = new AudioBufferSourceNode(ctx, { buffer }), out = new StereoPannerNode(ctx, { pan: 0.15 });
+    src.connect(new BiquadFilterNode(ctx, { type: 'highpass', frequency: 1700, Q: 0.5 }))
+      .connect(new BiquadFilterNode(ctx, { type: 'peaking', frequency: back ? 7400 : 8800, Q: 0.9, gain: 9 }))
+      .connect(new BiquadFilterNode(ctx, { type: 'lowpass', frequency: 12500, Q: 0.5 }))
+      .connect(new GainNode(ctx, { gain: gain * (0.65 + Math.random() * 0.7) })).connect(out).connect(ctx.destination);
+    src.start();
+    src.onended = () => out.disconnect();
+  }
 
   /** 병을 따는 소리 */
   open(): void {

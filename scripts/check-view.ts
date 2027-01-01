@@ -21,8 +21,8 @@ const touch = withBrowser('chrome', '1000,800', async page => {
   const aim = (): Promise<number> => page.run('asked.at(-1)'), count = (): Promise<number> => page.run('asked.length');
   const off = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
   await p.open(app.url, { kind: 'three', level: 'easy', guide: true });
-  await page.run(`document.querySelector('input[name="상대"][value=none]').click()`);
-  expect(await page.run(`!document.getElementById('target') && JSON.parse(localStorage['carom.settings']).solo`), '상대 없음을 고르면 목표를 묻지 않는다');
+  await page.run(`document.querySelector('input[name="방식"][value=solo]').click()`);
+  expect(await page.run(`!document.getElementById('target') && !document.querySelector('input[name="AI 실력"]') && JSON.parse(localStorage['carom.settings']).solo`), '방식에서 혼자 치기를 고르면 목표와 AI 실력을 묻지 않는다');
   await p.tap('혼자 치기'); await p.sees('흰 공');
   expect(await page.run(`!document.querySelector('.score')`), '혼자 칠 때는 점수판이 없다');
   await p.tap('공치기'); await p.sees('일어나기', 8); await wait(700);
@@ -30,6 +30,7 @@ const touch = withBrowser('chrome', '1000,800', async page => {
   // 시점만 돌린다
   const pad = await p.box(`document.querySelector('.gaze')`), before = await count();
   await p.capture('view-stance');
+  const tip = (): Promise<string> => page.run(`getComputedStyle(document.querySelector('.cue i'), '::after').backgroundColor`), fresh = await tip();
   await p.press(pad.x + pad.w - 12, pad.y + pad.h / 2, 700); await p.capture('view-gaze');
   expect(await count() === before, '방향 패드로 시점을 돌려도 겨냥은 그대로다');
   await p.press(pad.x + pad.w / 2, pad.y + pad.h / 2, 60); await wait(600); await p.capture('view-gaze-back');
@@ -57,10 +58,12 @@ const touch = withBrowser('chrome', '1000,800', async page => {
   await until(() => page.run(`!!(${p.button('공치기')})`), 20);
   expect(!/차례입니다.*차례/.test(await p.text()), '친 뒤에도 내가 이어서 친다');
   await p.tap('공치기'); await p.sees('일어나기', 8);
+  const worn = await tip();
+  expect(worn !== fresh, `한 번 치면 큐 끝의 초크 색이 옅어진다: ${fresh} → ${worn}`);
   await p.tap('되돌리기'); await until(() => page.run(`!!document.querySelector('.stick')`));
   expect(!await page.run(`!!(${p.button('되돌리기')})`), '방금 친 샷을 한 번 되돌린다');
   await p.tap('위에서'); await wait(600);
-  await p.tap('메뉴'); expect((await p.text()).includes('없음(혼자 치기)'), '메뉴로 나온다');
+  await p.tap('메뉴'); expect((await p.text()).includes('점수를 세지 않고'), '메뉴로 나온다');
   clean(page, '휴대폰');
 });
 

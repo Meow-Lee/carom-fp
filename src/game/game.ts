@@ -1,5 +1,5 @@
 import { minCueLift } from '../../shared/cue-lift.ts';
-import { slips } from '../../shared/chalk.ts';
+import { faded, slips } from '../../shared/chalk.ts';
 import { afterBeer, afterChalk, afterShot, canDrink, haze, rested, sober } from '../../shared/condition.ts';
 import type { Condition } from '../../shared/condition.ts';
 import { planGust } from '../../shared/intruder.ts';
@@ -21,7 +21,8 @@ import { Bot, BOT_HEIGHT } from './bot.ts';
 import type { Situation } from './bot.ts';
 import { callShot } from './call.ts';
 import type { Call } from './call.ts';
-import { CHALK_STROKES, CHALK_TIME } from './chalk.ts';
+import { tipColor } from './tip.ts';
+import { CHALK_TIME, CHALK_TURNS, chalkTurns } from './chalk.ts';
 import { boardPose } from './board.ts';
 import { CROWD_BLOCKS } from './crowd.ts';
 import { beatsOf, DANCE_TIME, pickDance } from './dance.ts';
@@ -112,6 +113,8 @@ export interface View {
   /** 지금 큐를 쥔 손과, 눌러서 바꿀 수 있는 다음 자세. 다른 자세가 안 되면 null */
   left: boolean;
   nextBody: Body | null;
+  /** 내 큐 끝의 색 */
+  tip: string;
   /** 취기가 가실 때까지 남은 시간(초) */
   drunk: number;
   /** 다시 마시려면 쳐야 하는 샷 */
@@ -1145,8 +1148,8 @@ export class Game {
     const { kind } = act, before = act.time;
     act.time += dt;
     if (kind === 'chalk') {
-      const rubs = (t: number) => Math.floor(Math.min(1, Math.max(0, (t / CHALK_TIME - 0.2) / 0.6)) * CHALK_STROKES * 2);
-      if (rubs(act.time) > rubs(before)) this.sound.chalk();
+      const turn = chalkTurns(act.time);
+      if (turn > chalkTurns(before)) this.sound.chalk(turn % 2 === 0, turn > 1 && turn < CHALK_TURNS);
       if (act.time >= CHALK_TIME) { this.act = null; this.treat('chalk'); }
       return;
     }
@@ -1212,7 +1215,8 @@ export class Game {
     else this.scene.hideCue();
     this.scene.setBridge(down || rising ? this.stand : null, this.stancePoint, this.aim, this.lift, this.top, (this.crouch - 0.5) * 2, dt);
     const { act } = this;
-    this.scene.setChalk(act?.kind === 'chalk' && !this.over ? act.time / CHALK_TIME : null, this.settings.left);
+    this.scene.setChalk(act?.kind === 'chalk' && !this.over ? act.time / CHALK_TIME : null, this.settings.left, faded(this.bodies[this.me]));
+    this.scene.setTips(this.bodies.map(faded), this.me);
     this.scene.setDrink(act?.kind === 'beer' && !this.over ? act.time / DRINK_TIME : null);
     this.scene.setHaze(this.playing ? haze(this.bodies[this.me].drunk, now / 1000) * BLUR : 0);
     this.scene.setForecast(this.foresee(), this.above);
@@ -1350,7 +1354,7 @@ export class Game {
       side: round(this.side, 100), top: round(this.top, 100), lift: Math.round(this.lift * 180 / Math.PI),
       stroke: this.stroke.kind, strokeSpeed: round(this.stroke.speed, 10), lastSpeed: this.lastSpeed, miscue: this.miscue,
       pace: this.foreseeing ? round(this.pace, 10) : null, act: this.act?.kind ?? null,
-      left: this.left, nextBody: this.nextBody, drunk: Math.ceil(this.bodies[this.me].drunk), thirst: this.bodies[this.me].wait,
+      left: this.left, nextBody: this.nextBody, tip: tipColor(faded(this.bodies[this.me])), drunk: Math.ceil(this.bodies[this.me].drunk), thirst: this.bodies[this.me].wait,
       fridge: this.mode === 'walk' && atFridge(this.at),
       match: this.match, finishing: this.match !== null && this.match.winner === null && needsFinish(this.match), call: this.call,
       notice: this.notice(), canTaunt: this.mockable, canJump: this.canJump,

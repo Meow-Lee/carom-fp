@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CHALK, slipChance, slips } from '../shared/chalk.ts';
+import { CHALK, faded, slipChance, slips } from '../shared/chalk.ts';
 import { afterBeer, afterChalk, afterShot, BEER, canDrink, haze, HAZE_PERIOD, rested, sober } from '../shared/condition.ts';
 import { atFridge, FRIDGE, ROOM, walk } from '../src/game/player.ts';
 import { SETUPS } from '../shared/setups.ts';
@@ -17,6 +17,14 @@ describe('초크', () => {
   it('초크칠하면 다시 안전하고, 취한 동안은 확률이 절반이다', () => {
     expect(slipChance(afterChalk(after(20)), 0.5, 0)).toBe(0);
     expect(slipChance(afterBeer(after(7)), 0.5, 0)).toBe(slipChance(after(7), 0.5, 0) * CHALK.drunk);
+  });
+  it('칠수록 색이 옅어지다가 확률이 가장 높아질 때 다 바래고, 초크칠하면 돌아온다', () => {
+    const tints = [0, 1, 2, 4, 7, 20].map(n => faded(after(n)));
+    expect(tints).toEqual([...tints].sort((a, b) => a - b));
+    expect([tints[0], tints[4], tints[5]]).toEqual([0, 1, 1]);
+    expect(chance(8, 0.5)).toBe(CHALK.chance * 100);
+    expect(chance(7, 0.5)).toBeLessThan(CHALK.chance * 100);
+    expect(faded(afterChalk(after(20)))).toBe(0);
   });
   it('난수가 확률보다 작을 때만 삑사리가 난다', () => { expect([0, 0.49, 0.5, 0.9].map(luck => slips(after(9), 0.5, 0, luck))).toEqual([true, true, false, false]); expect(slips(after(1), 0.5, 0, 0)).toBe(false); });
 });

@@ -147,12 +147,12 @@ export async function draw(sheet: 'places' | 'motion' | 'heights' | 'mine' | 'fo
     const p = standingPose({ x: -2.1, y: -1.2 }, 0.5, -0.4, 170);
     for (const y of [0, 1]) for (const x of [0, 1, 2, 3]) {
       scene.setCamera({ ...p, fov: 65 / (x === 3 ? 2 : 1) });
-      scene.setChalk([0.3, 0.45, 0.55, 0.4][x], y === 1);
+      scene.setChalk([0.3, 0.45, 0.55, 0.4][x], y === 1, 1);
       scene.render();
       c.drawImage(canvas, x * W, y * H, W, H);
     }
     // 맨 아랫줄은 맥주를 마시는 내 화면
-    scene.setChalk(null, false);
+    scene.setChalk(null, false, 0);
     for (const x of [0, 1, 2, 3]) { scene.setCamera({ ...p, fov: 65 }); scene.setDrink([0.1, 0.22, 0.34, 0.6][x]); scene.render(); c.drawImage(canvas, x * W, 2 * H, W, H); }
   } else if (sheet === 'hands') {
     // 큐와 손이 맞닿는 곳을 가까이서 본다. 윗줄은 내 손, 아래는 상대가 받치고 쥔 손과 서서 든 손

@@ -28,7 +28,7 @@ const alone = withBrowser('chrome', '1000,800', async page => {
   await p.open(app.url, { kind: 'three', level: 'easy' });
   /** 내 차례가 되어 칠 수 있을 때까지. AI가 이어서 득점하면 오래 걸린다 */
   const myTurn = () => until(() => page.run(`!!(${p.button('공치기')})`), 60);
-  expect(await page.run(`[...document.querySelectorAll('input[name="방식"]')].map(i => i.value).join()`) === 'ai,online', '방식은 AI 대전과 온라인 둘뿐이다');
+  expect(await page.run(`[...document.querySelectorAll('input[name="방식"]')].map(i => i.value).join()`) === 'solo,ai,online', '방식은 혼자 치기, AI 대전, 온라인 셋이다');
   await p.capture('touch-menu');
   expect(await page.run(`[...document.querySelectorAll('.menu fieldset label')].every(l => l.getBoundingClientRect().width > l.getBoundingClientRect().height)`), '메뉴의 고르는 글자가 세로로 꺾이지 않는다');
   expect(!(await p.text()).includes('WASD') && (await p.text()).includes('화면 밀기'), '메뉴에 손동작을 알려 준다');

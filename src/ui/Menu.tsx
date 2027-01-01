@@ -115,20 +115,21 @@ function SlowNotice() {
   );
 }
 
-export function ModeChoice({ value, change }: { value: Settings['mode']; change: (p: Partial<Settings>) => void }) {
-  return <Choice label="방식" value={value} options={{ ai: 'AI 대전', online: '온라인' }} onChange={mode => change({ mode })} />;
+export function ModeChoice({ settings: { mode, solo }, change }: { settings: Settings; change: (p: Partial<Settings>) => void }) {
+  return <Choice label="방식" value={mode === 'online' ? 'online' : solo ? 'solo' : 'ai'} options={{ solo: '혼자 치기', ai: 'AI 대전', online: '온라인' }}
+    onChange={v => change(v === 'online' ? { mode: v } : { mode: 'ai', solo: v === 'solo' })} />;
 }
 
-const RIVALS: Record<Level | 'none', string> = { none: '없음(혼자 치기)', easy: 'AI 쉬움', normal: 'AI 보통', hard: 'AI 어려움' };
+const RIVALS: Record<Level, string> = { easy: '쉬움', normal: '보통', hard: '어려움' };
 
 function Setup({ settings, change }: { settings: Settings; change: (p: Partial<Settings>) => void }) {
-  const { mode, kind, rules, level, solo, guide } = settings;
+  const { kind, rules, level, solo, guide } = settings;
   return (
     <>
-      <ModeChoice value={mode} change={change} />
-      <Choice label="종목" value={kind} options={{ three: SETUPS.three.name, four: SETUPS.four.name }} onChange={kind => change({ kind })} />
-      <Choice label="상대" value={solo ? 'none' : level} options={RIVALS} onChange={v => change(v === 'none' ? { solo: true } : { solo: false, level: v })} />
+      <ModeChoice settings={settings} change={change} />
       {solo && <small>점수를 세지 않고 계속 칩니다. 방금 친 샷을 되돌리거나 처음 배치로 돌아갈 수 있습니다.</small>}
+      <Choice label="종목" value={kind} options={{ three: SETUPS.three.name, four: SETUPS.four.name }} onChange={kind => change({ kind })} />
+      {!solo && <Choice label="AI 실력" value={level} options={RIVALS} onChange={level => change({ level })} />}
       <BodyFields settings={settings} kind={kind} target={!solo} change={change} />
       <small>키에 맞춰 눈높이가 바뀝니다. 공의 움직임은 같습니다.</small>
       <fieldset>
