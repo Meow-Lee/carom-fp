@@ -199,4 +199,4 @@ npm test
 
 ## 출처
 
-사람 모델은 [Quaternius](https://quaternius.com)의 CC0 모델을 가볍게 줄인 것입니다([자세한 출처](public/models/LICENSE.md)). 세러머니는 하카의 분위기를 빌려 새로 만든 동작이며, 특정 하카를 옮긴 것이 아닙니다.
+사람 모델은 [Quaternius](https://quaternius.com)의 CC0 모델을 가볍게 줄인 것이고, AI 상대 서린과 화면에 보이는 내 손은 [MakeHuman](http://www.makehumancommunity.org)의 CC0 재료로 직접 만들었습니다([자세한 출처](public/models/LICENSE.md)). 세러머니는 하카의 분위기를 빌려 새로 만든 동작이며, 특정 하카를 옮긴 것이 아닙니다.

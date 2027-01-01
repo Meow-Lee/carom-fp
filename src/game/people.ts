@@ -2,8 +2,11 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 
+import { ArmModel } from './arm.ts';
+import type { Tint } from './arm.ts';
+
 type V = THREE.Vector3;
-export const LOOKS = ['hoodie', 'casual', 'suit', 'farmer', 'worker', 'punk', 'rocker', 'traveler'] as const;
+export const LOOKS = ['hoodie', 'casual', 'suit', 'farmer', 'worker', 'punk', 'rocker', 'traveler', 'seorin'] as const;
 export type Look = typeof LOOKS[number];
 export type Gait = 'Idle_Neutral' | 'Walk' | 'Run';
 
@@ -34,9 +37,12 @@ export interface Posture {
   look?: { yaw: number; pitch: number };
 }
 
-interface Template { scene: THREE.Object3D; height: number; colors: { name: string; color: number[] }[] }
+/** map은 손으로 그린 듯한 그림을 입은 인물에만 있다. 나머지는 단색 조각이고 colors로 칠한다 */
+interface Template { scene: THREE.Object3D; height: number; colors: { name: string; color: number[] }[]; map: THREE.Texture | null }
 /** 플레이어의 모습. 구경꾼과 헷갈리지 않는 것만 쓴다 */
-const PLAYERS: readonly Look[] = ['hoodie', 'suit', 'casual', 'traveler', 'rocker'];
+const PLAYERS: readonly Look[] = ['hoodie', 'suit', 'casual', 'traveler', 'rocker', 'seorin'];
+/** AI는 늘 같은 인물이 맡는다 */
+export const AI_LOOK: Look = 'seorin';
 /** 이름마다 늘 같은 모습을 주되, 겹치면 뒷사람을 바꾼다. */
 export function playerLooks(names: readonly string[]): Look[] {
   const looks: Look[] = [];
@@ -48,16 +54,16 @@ export function playerLooks(names: readonly string[]): Look[] {
   return looks;
 }
 
-export interface People { create(look: Look, heightCm: number, paint?: Record<string, string>): Person }
+export interface People { /** 내 눈에 보이는 팔과, 그 팔에 입힐 내 모습의 색 */ arm: ArmModel; tint(look: Look): Tint; create(look: Look, heightCm: number, paint?: Record<string, string>): Person }
 
 const UP = new THREE.Vector3(0, 1, 0);
 const SIDES = ['L', 'R'] as const;
 const material = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
 
-/** 모델은 작아서(합쳐서 1.2MB) 한꺼번에 읽는다. */
-export async function loadPeople(): Promise<People> {
+/** 모델은 작아서(합쳐서 1.9MB) 한꺼번에 읽는다. */
+export async function loadPeople(anisotropy = 1): Promise<People> {
   const loader = new GLTFLoader();
-  const files = await Promise.all(LOOKS.map(l => loader.loadAsync(`${import.meta.env.BASE_URL}models/${l}.glb`)));
+  const [hand, ...files] = await Promise.all(['hand', ...LOOKS].map(l => loader.loadAsync(`${import.meta.env.BASE_URL}models/${l}.glb`)));
   // 동작은 첫 모델에만 들어 있다. 체형이 달라도 쓸 수 있게 회전과 몸통, 발의 자리만 쓴다
   const clips = files[0].animations.map(c => {
     c.tracks = c.tracks.filter(t => t.name.endsWith('.quaternion') || /^(Body|FootL|FootR)\.position$/.test(t.name));
@@ -71,10 +77,16 @@ export async function loadPeople(): Promise<People> {
     f.scene.updateWorldMatrix(true, true);
     mesh.computeBoundingBox();
     ratio ||= mesh.boundingBox!.max.y / head(f.scene);
-    return [LOOKS[i], { scene: f.scene, height: head(f.scene) * ratio, colors: mesh.userData.colors }];
+    const { map } = mesh.material as THREE.MeshStandardMaterial;
+    if (map) map.anisotropy = anisotropy;
+    // 그림을 입은 인물은 머리가 작아 비율이 다르므로 실제 키로 잰다
+    return [LOOKS[i], { scene: f.scene, height: map ? mesh.boundingBox!.max.y : head(f.scene) * ratio, colors: mesh.userData.colors, map }];
   }));
   const fist = fists(files[0].scene, clips.find(c => c.name === 'Punch_Left')!);
-  return { create: (look, heightCm, paint = {}) => new Person(templates.get(look)!, clips, fist, heightCm, paint) };
+  const sleeve = skinned(hand.scene);
+  (sleeve.material as THREE.MeshStandardMaterial).map!.anisotropy = anisotropy;
+  const tints = new Map(LOOKS.map(l => [l, tintOf(templates.get(l)!)]));
+  return { arm: new ArmModel(hand.scene, sleeve), tint: look => tints.get(look)!, create: (look, heightCm, paint = {}) => new Person(templates.get(look)!, clips, fist, heightCm, paint) };
 }
 
 function skinned(o: THREE.Object3D): THREE.SkinnedMesh {
@@ -97,7 +109,7 @@ export class Person {
   /** 키(m) */
   height = 1.7;
   readonly mesh: THREE.SkinnedMesh;
-  private readonly skin = material.clone();
+  private readonly skin: THREE.MeshLambertMaterial;
   /** 비쳐 보일 때 몸속이 겹쳐 보이지 않게 깊이만 먼저 그린다 */
   private readonly mask: THREE.SkinnedMesh;
   private alpha = 1;
@@ -109,6 +121,8 @@ export class Person {
   /** 머리가 앞을 볼 때의 회전(몸 기준) */
   private readonly headRest: THREE.Quaternion;
   private readonly shin: [number, number];
+  private readonly twists: Record<'L' | 'R', THREE.Object3D[]>;
+  private readonly wristRest: Record<'L' | 'R', THREE.Quaternion>;
   private gait: Gait = 'Idle_Neutral';
   /** 동작만으로 만든 자세. 덧씌운 자세를 지우고 다음 동작을 이어 가는 데 쓴다 */
   private readonly plain: { bone: THREE.Object3D; at: V; turn: THREE.Quaternion }[] = [];
@@ -121,13 +135,15 @@ export class Person {
     this.fist = fist;
     this.mesh = skinned(body);
     const geometry = this.mesh.geometry.clone();
-    geometry.setAttribute('color', paintParts(geometry, from.colors, paint));
+    // 눈썹과 속눈썹은 그림의 투명한 곳을 오려 낸다. 머리카락과 옷깃은 얇은 한 겹이라 안쪽도 그린다
+    if (from.map) this.skin = new THREE.MeshLambertMaterial({ map: from.map, alphaTest: 0.5, side: THREE.DoubleSide });
+    else { this.skin = material.clone(); geometry.setAttribute('color', paintParts(geometry, from.colors, paint)); }
     this.mesh.geometry = geometry;
     this.mesh.material = this.skin;
     this.mesh.castShadow = true;
     // 동작에 따라 모양이 바뀌므로 넉넉한 공 하나로 화면 밖인지 가린다
     this.mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, from.height * 0.5, 0), from.height);
-    this.mask = new THREE.SkinnedMesh(geometry, new THREE.MeshBasicMaterial({ colorWrite: false, transparent: true, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2 }));
+    this.mask = new THREE.SkinnedMesh(geometry, new THREE.MeshBasicMaterial({ ...(from.map && { map: from.map, alphaTest: 0.5, side: THREE.DoubleSide }), colorWrite: false, transparent: true, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2 }));
     this.mask.bind(this.mesh.skeleton, this.mesh.bindMatrix);
     this.mask.boundingSphere = this.mesh.boundingSphere;
     this.mask.renderOrder = 1;
@@ -138,6 +154,9 @@ export class Person {
     this.group.updateWorldMatrix(true, true);
     this.headRest = this.bone('Head').getWorldQuaternion(new THREE.Quaternion());
     this.shin = [0, 1].map(i => this.at(`LowerLeg${SIDES[i]}`).distanceTo(this.at(`Foot${SIDES[i]}`))) as [number, number];
+    const twists = (s: string) => [`Twist1${s}`, `Twist2${s}`].flatMap(n => this.bones.get(n) ?? []);
+    this.twists = { L: twists('L'), R: twists('R') };
+    this.wristRest = { L: this.bone('WristL').quaternion.clone(), R: this.bone('WristR').quaternion.clone() };
     this.mixer = new THREE.AnimationMixer(body);
     for (const c of clips) if (c.name !== 'Punch_Left') {
       const a = this.mixer.clipAction(c);
@@ -155,6 +174,8 @@ export class Person {
     const thin = this.alpha < 1;
     if (this.skin.transparent !== thin) { this.skin.transparent = thin; this.skin.needsUpdate = true; this.mesh.renderOrder = thin ? 2 : 0; }
     this.skin.opacity = this.alpha;
+    // 오려 내는 기준도 함께 낮추지 않으면 흐려진 몸이 통째로 사라진다
+    if (this.skin.map) this.skin.alphaTest = 0.5 * this.alpha;
     this.mask.visible = thin;
     return this.alpha;
   }
@@ -183,6 +204,7 @@ export class Person {
     for (const p of this.plain) { p.bone.position.copy(p.at); p.bone.quaternion.copy(p.turn); }
     this.mixer.update(dt);
     for (const p of this.plain) { p.at.copy(p.bone.position); p.turn.copy(p.bone.quaternion); }
+    for (const s of SIDES) this.wring(s);
     this.group.updateWorldMatrix(true, true);
   }
 
@@ -253,7 +275,7 @@ export class Person {
     // 모델의 팔이 짧아, 모자라면 표가 나지 않을 만큼만 늘인다
     const to = now.lerp(goal, k), shoulder = this.at(`UpperArm${s}`), full = shoulder.distanceTo(this.at(`LowerArm${s}`)) + fore;
     const stretch = Math.min(1.3, Math.max(1, shoulder.distanceTo(to) / (full * 0.985)));
-    if (stretch > 1) { this.bone(`LowerArm${s}`).position.multiplyScalar(stretch); wrist.position.multiplyScalar(stretch); this.bone(`UpperArm${s}`).updateWorldMatrix(false, true); }
+    if (stretch > 1) { this.bone(`LowerArm${s}`).position.multiplyScalar(stretch); wrist.position.multiplyScalar(stretch); for (const t of this.twists[s]) t.position.multiplyScalar(stretch); this.bone(`UpperArm${s}`).updateWorldMatrix(false, true); }
     this.bend(`UpperArm${s}`, `LowerArm${s}`, fore * stretch, to, elbow);
     if (hand.dir) {
       const turn = new THREE.Quaternion().setFromUnitVectors(this.at(`Middle2${s}`).sub(this.at(`Wrist${s}`)).normalize(), hand.dir);
@@ -268,6 +290,17 @@ export class Person {
       for (const [name, q] of this.fist) if (name.endsWith(s)) this.bone(name).quaternion.slerp(q, k);
       wrist.updateWorldMatrix(false, true);
     }
+    this.wring(s);
+  }
+
+  /** 손목이 돌아간 만큼 아래팔을 손목 쪽으로 갈수록 더 비튼다. 비트는 뼈는 그림을 입은 인물에만 있다. */
+  private wring(s: 'L' | 'R'): void {
+    const twists = this.twists[s];
+    if (!twists.length) return;
+    const wrist = this.bone(`Wrist${s}`), axis = wrist.position.clone().normalize(), q = this.q.copy(wrist.quaternion).multiply(this.r.copy(this.wristRest[s]).invert());
+    let angle = 2 * Math.atan2(q.x * axis.x + q.y * axis.y + q.z * axis.z, q.w);
+    if (angle > Math.PI) angle -= 2 * Math.PI; else if (angle < -Math.PI) angle += 2 * Math.PI;
+    twists.forEach((t, i) => t.quaternion.setFromAxisAngle(axis, angle * (i + 1) / twists.length));
   }
 
   /** 두 마디(팔, 다리)를 굽혀 끝을 goal에 놓는다. pole은 팔꿈치나 무릎이 나오는 쪽. 닿은 자리를 돌려준다. */
@@ -303,15 +336,28 @@ function inHand([along, deep, index]: Touch, dir: V, palm: V | null, s: 'L' | 'R
   return palm ? v.addScaledVector(palm, deep).addScaledVector(dir.clone().cross(palm), s === 'L' ? -index : index) : v;
 }
 
+/** 원본 파일의 색이 어둡게 변환되어 있어 밝힌다. */
+const lit = (color: readonly number[]) => { const bright = Math.min(1.9, 0.82 / Math.max(...color.slice(0, 3))); return color.slice(0, 3).map(v => v * bright + 0.004); };
+
+/** 손과 아래팔에 가장 많이 쓴 색으로 피부와 소매를 알아낸다. 아래팔이 살색이면 맨팔이다. */
+function tintOf({ scene, colors, map }: Template): Tint {
+  // 그림을 입은 서린은 걷어 올린 소매 아래가 맨팔이고, 왼손에 세 손가락 장갑을 꼈다
+  if (map) return { skin: new THREE.Color('#d8a58c'), nail: new THREE.Color('#2a1a24'), sleeve: null, cuff: null, glove: new THREE.Color('#3b3842') };
+  const mesh = skinned(scene), { _part: parts, skinIndex, skinWeight } = mesh.geometry.attributes, hand = new Map<number, number>(), fore = new Map<number, number>();
+  for (let i = 0; i < parts.count; i++) {
+    const strongest = [1, 2, 3].reduce((m, k) => skinWeight.getComponent(i, k) > skinWeight.getComponent(i, m) ? k : m, 0), bone = mesh.skeleton.bones[skinIndex.getComponent(i, strongest)].name;
+    const tally = /^(Wrist|Index|Middle|Ring|Pinky|Thumb)/.test(bone) ? hand : bone.startsWith('LowerArm') ? fore : null;
+    tally?.set(parts.getX(i), (tally.get(parts.getX(i)) ?? 0) + 1);
+  }
+  const most = (m: Map<number, number>) => [...m].sort((a, b) => b[1] - a[1])[0][0], color = (i: number) => new THREE.Color().fromArray(lit(colors[i].color));
+  const skin = most(hand), cloth = most(fore), hem = [...fore.keys()].find(k => k !== skin && k !== cloth), tone = color(skin);
+  return { skin: tone, nail: tone.clone().lerp(new THREE.Color('#f3c9b4'), 0.45), sleeve: cloth === skin ? null : color(cloth), cuff: cloth === skin || hem === undefined ? null : color(hem), glove: null };
+}
+
 /** 재질 이름별 색을 꼭짓점마다 칠한다. paint로 옷과 머리 색을 바꾼다. */
 function paintParts(geometry: THREE.BufferGeometry, colors: Template['colors'], paint: Record<string, string>): THREE.BufferAttribute {
   const parts = geometry.getAttribute('_part'), out = new Float32Array(parts.count * 3), c = new THREE.Color();
-  const palette = colors.map(({ name, color }) => {
-    if (paint[name]) return c.set(paint[name]).toArray();
-    // 원본 파일의 색이 어둡게 변환되어 있어 밝힌다
-    const bright = Math.min(1.9, 0.82 / Math.max(...color.slice(0, 3)));
-    return color.slice(0, 3).map(v => v * bright + 0.004);
-  });
+  const palette = colors.map(({ name, color }) => paint[name] ? c.set(paint[name]).toArray() : lit(color));
   for (let i = 0; i < parts.count; i++) out.set(palette[parts.getX(i)], i * 3);
   return new THREE.BufferAttribute(out, 3);
 }

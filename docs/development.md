@@ -59,6 +59,12 @@ npm run check:four     # 네 브라우저로 4인 개인전, 도중에 빠지기
 - 쿠션을 세 번 이상 돈 득점은 `src/game/feat.ts`가 치는 순간 계산한 결과에서 찾아, 두 번째 공에 닿는 때에 맞춰 알린다. 점수는 그대로 공이 멈춘 뒤(온라인은 서버의 판정으로) 오른다.
 - 벽의 점수판은 `src/game/board.ts`가 캔버스에 그리고, 경기 상태가 바뀔 때만 다시 그린다. 모양은 `check-pose.ts <폴더> 이름 board`로 본다.
 - 사람 모델은 Quaternius의 CC0 모델을 `scripts/build-people.ts`로 줄인 것이다. 출처는 `public/models/LICENSE.md`에 있다. 앉기, 엎드리기, 마시기, 춤은 코드로 관절을 움직인다(`people.ts`, `postures.ts`).
+- **서린**(`seorin.glb`)은 그림을 입은 첫 인물이고 AI의 모습이다(`people.ts`의 `AI_LOOK`). 온라인에서도 닉네임에 따라 나온다. Blender 5.3에 MPFB 2.0.18(https://extensions.blender.org/add-ons/mpfb/)을 설치하고 MakeHuman의 CC0 재료(`makehuman_system_assets_cc0.zip`)를 풀어 둔 뒤 차례로 실행한다. 1분쯤 걸린다.
+  1. `blender -b --python-exit-code 1 --python scripts/people/dress.py -- <재료 폴더> <결과 폴더> game`: 몸을 만들고 옷을 재단해 입힌다.
+  2. `blender -b <결과 폴더>/dressed-game.blend --python-exit-code 1 --python scripts/people/paint.py -- <재료 폴더> <결과 폴더> game`: 면을 줄이고 붓질한 듯한 그림 한 장을 굽는다.
+  3. `node scripts/people/rig.ts <결과 폴더>/seorin-game.json <결과 폴더>/seorin-game.glb public/models/seorin.glb`: 게임의 뼈에 잇는다. 뼈 이름은 `hoodie.glb`와 같고, 손목이 꼬이지 않게 아래팔을 나누어 비트는 뼈(`Twist1`, `Twist2`)가 더 있다.
+- 내 눈에 보이는 손(초크칠, 받치는 손, 맥주)은 `hand.glb` 하나를 쥔 모양마다 굳혀 쓴다(`src/game/arm.ts`). 피부와 소매, 장갑의 색은 내 모습에서 가져와 **남이 보는 나와 같게** 한다. 모델은 `scripts/people/hand.py -- <재료 폴더> <결과 폴더>`로 만들고 `node scripts/people/rig.ts <결과 폴더>/hand.json <결과 폴더>/hand.webp public/models/hand.glb`로 잇는다.
+- 인물이나 손을 고친 뒤에는 `node scripts/check-pose.ts <폴더> 이름 hands seorin`처럼 모습을 골라 본다. `chalk`는 내 손, `mine`은 엎드린 내 화면과 앞을 가려 비치는 상대다.
 - 온라인은 `server/`가 맡는다. 서버가 샷을 같은 물리로 계산해 점수와 공 위치를 정하고, 브라우저는 결과만 따른다. 주고받는 메시지는 `shared/protocol.ts`에 있다. **메시지의 모양을 바꾸면 그 파일의 `VERSION`을 올린다.** 배포 직후 예전 화면으로 접속한 사람에게 새로고침하라고 알려 준다.
 - 방장이 끊기면 다음 사람이 방장이 된다. 세 명 이상이면 기권하거나 90초 안에 돌아오지 않은 사람만 빠지고, 편이 하나만 남으면 끝난다. 치지 않는 사람의 자세는 절반만 보내 무료 한도를 아낀다.
 - 진행 중인 방은 서버 메모리에만 있어 서버를 끄거나 새로 배포하면 사라진다. 닉네임, 비밀번호의 해시, 경기 기록은 DB에 남는다. Node로 켜면 `data/carom.db`이고, 하루에 한 번 `data/backups`에 사본을 만들어 14개까지 둔다. 되살리려면 서버를 끄고 `carom.db-wal`, `carom.db-shm`을 지운 뒤 사본을 `carom.db`로 복사한다.

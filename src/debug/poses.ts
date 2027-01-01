@@ -8,6 +8,7 @@ import { takeStance } from '../game/bridge.ts';
 import { stancePose, standBehind, standingPose, viewOf } from '../game/player.ts';
 import { IDLING, REACTIONS, WATCHING } from '../game/antics.ts';
 import type { Antic } from '../game/antics.ts';
+import type { Look } from '../game/people.ts';
 import { drawBoard } from '../game/board.ts';
 import { Scene } from '../game/scene.ts';
 import { applyShot, newMatch } from '../../shared/rules/match.ts';
@@ -50,7 +51,7 @@ function boards(): string {
   return out.toDataURL('image/jpeg', 0.85);
 }
 
-export async function draw(sheet: 'places' | 'motion' | 'heights' | 'mine' | 'forms' | 'swap' | 'hands' | 'dances' | 'chalk' | 'crowd' | 'board'): Promise<string> {
+export async function draw(sheet: 'places' | 'motion' | 'heights' | 'mine' | 'forms' | 'swap' | 'hands' | 'dances' | 'chalk' | 'crowd' | 'board', look: Look = 'hoodie'): Promise<string> {
   if (sheet === 'board') return boards();
   const canvas = document.createElement('canvas');
   canvas.style.cssText = `position:fixed;left:0;top:0;width:${W}px;height:${H}px`;
@@ -58,12 +59,12 @@ export async function draw(sheet: 'places' | 'motion' | 'heights' | 'mine' | 'fo
   const scene = new Scene(canvas);
   scene.setTable(SETUPS.three);
   scene.hideCue();
-  scene.setLook('suit');
-  const rival = (height: number) => scene.setRivals([{ seat: 1, name: '상대', height, look: 'hoodie' }]);
+  scene.setLook(['mine', 'chalk', 'hands'].includes(sheet) ? look : 'suit');
+  const rival = (height: number) => scene.setRivals([{ seat: 1, name: '상대', height, look }]);
   while (!(scene as any).people) await new Promise(ok => setTimeout(ok, 50));
 
   const rows: Case[] = sheet === 'places' ? PLACES : sheet === 'forms' ? FORMS : sheet === 'motion' || sheet === 'swap' ? [PLACES[0]] : [120, 170, 210].flatMap(height => [0, 4].map(i => ({ ...PLACES[i], name: `${height}cm ${PLACES[i].name}`, height })));
-  const views = ['옆', '앞', '위', '뒤'], columns = sheet === 'dances' ? 10 : sheet === 'chalk' ? 4 : sheet === 'motion' || sheet === 'swap' ? 8 : sheet === 'mine' ? 3 : sheet === 'hands' ? 6 : views.length, lines = sheet === 'dances' ? DANCES.length : sheet === 'chalk' ? 2 : sheet === 'motion' || sheet === 'swap' ? 3 : sheet === 'mine' ? 4 : sheet === 'hands' ? 6 : rows.length;
+  const views = ['옆', '앞', '위', '뒤'], columns = sheet === 'dances' ? 10 : sheet === 'chalk' ? 4 : sheet === 'motion' || sheet === 'swap' ? 8 : sheet === 'mine' ? 3 : sheet === 'hands' ? 6 : views.length, lines = sheet === 'dances' ? DANCES.length : sheet === 'chalk' ? 3 : sheet === 'motion' || sheet === 'swap' ? 3 : sheet === 'mine' ? 4 : sheet === 'hands' ? 6 : rows.length;
   const out = Object.assign(document.createElement('canvas'), { width: columns * W, height: (sheet === 'mine' ? lines + 2 : lines) * H }), c = out.getContext('2d')!;
   c.font = '20px sans-serif'; c.fillStyle = '#fff';
 
@@ -150,6 +151,9 @@ export async function draw(sheet: 'places' | 'motion' | 'heights' | 'mine' | 'fo
       scene.render();
       c.drawImage(canvas, x * W, y * H, W, H);
     }
+    // 맨 아랫줄은 맥주를 마시는 내 화면
+    scene.setChalk(null, false);
+    for (const x of [0, 1, 2, 3]) { scene.setCamera({ ...p, fov: 65 }); scene.setDrink([0.1, 0.22, 0.34, 0.6][x]); scene.render(); c.drawImage(canvas, x * W, 2 * H, W, H); }
   } else if (sheet === 'hands') {
     // 큐와 손이 맞닿는 곳을 가까이서 본다. 윗줄은 내 손, 아래는 상대가 받치고 쥔 손과 서서 든 손
     const close = (at: V3, from: V3, x: number, y: number, label: string, fov = 30) => {

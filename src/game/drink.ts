@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { ease, limb, skinMaterial, sleeveMaterial } from './shapes.ts';
+import type { Arm, ArmModel, Finger, Grip, Tint } from './arm.ts';
+import { ease } from './shapes.ts';
 
 /** 마시는 데 걸리는 시간(초)과, 그중 뚜껑을 따는 때와 삼키는 때(0~1) */
 export const DRINK_TIME = 2.5;
@@ -21,26 +22,31 @@ export function buildBeer(): THREE.Group {
   return g;
 }
 
+/** 오른손이 뒤에서 병을 감싸 쥔다. 엄지는 앞에 보인다. */
+const GRIP: Grip = {
+  fingers: [
+    ...[0.084, 0.064, 0.045, 0.028].map((y): Finger => [[0.046, y, -0.022], [0.022, y, -0.044], [-0.002, y, -0.044], [-0.02, y + 0.001, -0.036]]),
+    [[0.07, 0.05, 0.004], [0.046, 0.064, 0.026], [0.022, 0.078, 0.036], [-0.004, 0.086, 0.041]],
+  ],
+  wrist: [0.1, 0.03, 0.01], elbow: [0.36, -0.26, 0.2], hold: [0, 1, 2, 3, 4],
+};
+
 /** 카메라 앞에서 마시는 모습. 좌표는 카메라 기준이다. */
 export class DrinkView {
   readonly group = new THREE.Group();
   private readonly pivot = new THREE.Group();
+  private arm: Arm | null = null;
 
   constructor() {
-    const skin = skinMaterial(), hand = new THREE.Group();
-    // 오른손이 뒤에서 감싸 쥔다. 엄지는 앞에 보인다
-    for (const [i, y] of [0.028, 0.045, 0.062, 0.079].entries()) {
-      limb(hand, [0.036, y, -0.02], [-0.004, y, -0.043], 0.0085, skin);
-      limb(hand, [-0.004, y, -0.043], [-0.034, y + 0.002, -0.022 + i * 0.001], 0.0078, skin);
-    }
-    limb(hand, [0.045, 0.05, 0.004], [0.022, 0.078, 0.036], 0.0095, skin);
-    limb(hand, [0.022, 0.078, 0.036], [-0.004, 0.086, 0.041], 0.0085, skin);
-    limb(hand, [0.046, 0.036, -0.012], [0.05, 0.072, -0.012], 0.017, skin);
-    limb(hand, [0.056, 0.045, -0.006], [0.11, 0.0, 0.03], 0.021, skin);
-    limb(hand, [0.1, 0.008, 0.024], [0.36, -0.26, 0.2], 0.034, sleeveMaterial());
-    this.pivot.add(buildBeer(), hand);
+    this.pivot.add(buildBeer());
     this.group.add(this.pivot);
     this.group.visible = false;
+  }
+
+  /** 내 모습에 맞는 손을 붙인다. */
+  wear(model: ArmModel, tint: Tint): void {
+    if (!this.arm) this.pivot.add((this.arm = model.build(GRIP)).group);
+    this.arm.wear(tint, false);
   }
 
   /** progress는 0에서 1. null이면 숨긴다. */

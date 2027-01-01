@@ -209,7 +209,7 @@ export class Scene {
 
   /** 사람 모델은 화면이 뜬 뒤에 따로 읽는다. 실패해도 단순한 모습으로 계속할 수 있다. */
   private async loadPeople(): Promise<void> {
-    try { this.people = await loadPeople(); } catch (e) { console.warn('사람 모델을 읽지 못했습니다:', e); return; }
+    try { this.people = await loadPeople(Math.min(8, this.renderer.capabilities.getMaxAnisotropy())); } catch (e) { console.warn('사람 모델을 읽지 못했습니다:', e); return; }
     this.crowd.dress(this.people);
     this.dress();
   }
@@ -218,6 +218,7 @@ export class Scene {
     if (!this.people) return;
     for (const r of this.rivals) r.avatar.wear(this.people, r.look);
     this.self.wear(this.people, this.selfLook);
+    for (const view of [this.chalk, this.bridge, this.drink]) view.wear(this.people.arm, this.people.tint(this.selfLook));
   }
 
   setLook(self: Look): void { this.selfLook = self; this.dress(); }
