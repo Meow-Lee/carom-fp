@@ -167,8 +167,9 @@ def table_lamp(power=70):
     for s in (-1, 1): lamp('SPOT', s * 0.71, 0, 2.13, power, '#fff1d6', 0.15, (s * 0.71, 0, 0), 2.3)
 
 # ---------- 굽기와 내보내기 ----------
-def finish(name, sky, floor_px=2048, near_px=2048, yard_px=1024, samples=160, exposure=0.0, sky_exposure=None, yard_exposure=None, leaf_gain=1.0):
-    """sky = (가로 픽셀, 아래쪽 각도, 위쪽 각도, 배경만 그릴 물체들)"""
+def finish(name, sky, floor_px=2048, near_px=2048, yard_px=1024, samples=160, exposure=0.0, sky_exposure=None, yard_exposure=None, leaf_gain=1.0, live=None, extras=None):
+    """sky = (가로 픽셀, 아래쪽 각도, 위쪽 각도, 배경만 그릴 물체들)
+    live는 배경을 그린 뒤 재질을 바꿔, 어디가 언제 깜빡일지를 담은 그림(<장소>-live.webp)을 한 장 더 그리게 한다. extras는 하늘에 붙여 게임에 넘길 숫자들"""
     s = bpy.context.scene; began = time.time(); s.cycles.samples = 24 if DRAFT else samples
     joined = {}
     for g, objs in groups.items():
@@ -189,6 +190,15 @@ def finish(name, sky, floor_px=2048, near_px=2048, yard_px=1024, samples=160, ex
     s.cycles.use_denoising = True; s.view_settings.exposure = exposure if sky_exposure is None else sky_exposure
     s.render.filepath = os.path.join(out, 'sky.png'); bpy.ops.render.render(write_still=True)
     print(f'배경 {time.time() - began:.0f}s', flush=True)
+    if live:
+        live(); r = s.render; was = (r.resolution_x, r.resolution_y, s.cycles.samples)
+        r.resolution_x, r.resolution_y = width // 2, int(width // 2 * (high - low) / 360); s.cycles.samples = 1; s.cycles.use_denoising = False
+        # 칸마다 한가운데만 본다. 둘레와 섞이면 창 하나에 여러 값이 생겨 얼룩진다
+        kind, span = s.cycles.pixel_filter_type, s.cycles.filter_width; s.cycles.pixel_filter_type = 'BOX'; s.cycles.filter_width = 0.01
+        # 색이 아니라 값을 담으므로 화면용 보정을 하지 않고, 손실 없이(100) 저장한다
+        s.view_settings.view_transform = 'Raw'; s.view_settings.exposure = 0
+        r.image_settings.file_format = 'WEBP'; r.image_settings.quality = 100; r.filepath = os.path.join(out, name + '-live.webp'); bpy.ops.render.render(write_still=True)
+        s.view_settings.view_transform = 'AgX'; r.image_settings.file_format = 'PNG'; r.resolution_x, r.resolution_y, s.cycles.samples = was; s.cycles.use_denoising = True; s.cycles.pixel_filter_type, s.cycles.filter_width = kind, span
     for o in joined.values(): o.hide_render = False
     for o in far: o.hide_render = True
     s.view_settings.exposure = exposure
@@ -231,18 +241,20 @@ def finish(name, sky, floor_px=2048, near_px=2048, yard_px=1024, samples=160, ex
             k = Nodes('leaf'); a = k.n('VertexColor', {'layer_name': 'Col'}); k.t.links.new(k.n('BsdfPrincipled', Base_Color=a.outputs[0]).outputs[0], k.out.inputs[0])
             o.data.materials.clear(); o.data.materials.append(k.mat); o.data.polygons.foreach_set('material_index', [0] * len(o.data.polygons))
     # 하늘을 붙일 둥근 껍질. 그림이 없는 위쪽은 맨 윗줄의 색을 잇는다
-    R, N, rows = 24, 48, [low - 12, low, (low + high) / 2, high, (high + 90) / 2, 89.9]
+    # 세로로 성기면 그림이 일그러지고, 그 앞에 띄운 것(life.ts의 차)이 평평한 면 뒤로 숨는다
+    R, N, M = 24, 48, 12; rows = [low - 12, *(low + (high - low) * i / M for i in range(M + 1)), (high + 90) / 2, 89.9]
     v = [(R * math.cos(math.radians(a)) * math.sin(2 * math.pi * (j / N - 0.5)), R * math.cos(math.radians(a)) * math.cos(2 * math.pi * (j / N - 0.5)), 1.6 + R * math.sin(math.radians(a))) for a in rows for j in range(N + 1)]
     f = [(i * (N + 1) + j, i * (N + 1) + j + 1, (i + 1) * (N + 1) + j + 1, (i + 1) * (N + 1) + j) for i in range(len(rows) - 1) for j in range(N)]
     dome = add(v, f, bpy.data.materials.new('x'), 'sky'); dome.name = 'sky'; uv = dome.data.uv_layers.new(name='bake')
     for loop in dome.data.loops:
         i, j = divmod(loop.vertex_index, N + 1); uv.data[loop.index].uv = (j / N, min(0.998, max(0.002, (rows[i] - low) / (high - low))))
     baked(dome, 'sky.png')
+    for k, v in (extras or {}).items(): dome[k] = v
     if glows:
         m = bpy.data.meshes.new('glow'); m.from_pydata(glows, [], []); joined['glow'] = bpy.data.objects.new('glow', m); s.collection.objects.link(joined['glow'])
     bpy.ops.object.select_all(action='DESELECT')
     for o in [*joined.values(), dome]: o.select_set(True)
     glb = os.path.join(out, name + '.glb')
-    bpy.ops.export_scene.gltf(filepath=glb, export_format='GLB', use_selection=True, export_normals=False, export_image_format='WEBP', export_image_quality=82, export_lights=False, export_cameras=False, use_mesh_vertices=True, export_vertex_color='MATERIAL', export_animations=False)
+    bpy.ops.export_scene.gltf(filepath=glb, export_format='GLB', use_selection=True, export_normals=False, export_image_format='WEBP', export_image_quality=82, export_lights=False, export_cameras=False, use_mesh_vertices=True, export_vertex_color='MATERIAL', export_animations=False, export_extras=True)
     tris = sum(sum(len(p.vertices) - 2 for p in o.data.polygons) for o in [*joined.values(), dome])
     print(f'완성 {name}: 삼각형 {tris}, 메시 {len(joined) + 1}, GLB {os.path.getsize(glb) / 1e6:.2f}MB, {time.time() - began:.0f}초', flush=True)

@@ -23,7 +23,7 @@ npm run dev:cloud      # Cloudflare 실행 환경으로 켜기
 npm run share          # 이 PC의 게임을 임시 인터넷 주소로 열기(cloudflared 필요)
 npm run check:touch    # 휴대폰 크기의 화면을 손가락 입력으로 조작하고, PC 화면과 대결해 봄
 npm run check:view     # 혼자 치기, 위에서 내려다보기, 시점만 돌리기를 휴대폰과 PC 화면에서 조작해 봄
-npm run check:venues -- 폴더   # 장소마다 여러 자리에서 찍어 저장함. 뒤에 장소 이름과 cost를 붙이면 그리는 데 드는 양을 잼
+npm run check:venues -- 폴더   # 장소마다 여러 자리에서 찍어 저장함. 뒤에 장소 이름과 cost를 붙이면 그리는 데 드는 양을, life를 붙이면 장소가 움직이는지 봄
 npm run check:party    # 채팅, 맥주, 세러머니, 삑사리, 난입이 온라인 두 화면에서 같은지 봄
 npm run check:feat     # 상대가 3쿠션으로 득점할 때의 글자와 소리, 벽의 점수판을 봄
 npm run check:four     # 네 브라우저로 4인 개인전, 도중에 빠지기, 2:2 팀전을 조작해 봄(-- --cloud면 Cloudflare 실행 환경)
@@ -51,7 +51,8 @@ npm run check:four     # 네 브라우저로 4인 개인전, 도중에 빠지기
 - 위에서 내려다보는 카메라는 `src/game/overhead.ts`가 점수와 버튼 사이의 빈 곳(`frameOf`)에 테이블이 들어오게 놓는다. 화면의 버튼을 옮기면 이 값도 고친다. 등과 천장은 카메라의 가까운 쪽 경계(`near`)로 잘라 내므로 장소마다 따로 숨길 것이 없다. 상대에게 보내는 자세와 소리는 원래 눈의 자리를 그대로 쓴다.
 - 당점은 손가락 밑에 가리지 않게, 민 만큼만 옮기고 누르는 동안 위쪽에 크게 보여 준다(`src/ui/SpinPad.tsx`). 세밀한 정도는 `GAIN`으로 고친다.
 - 장소는 `src/game/venue.ts`에 있다. 기본 당구장은 코드로 그리고, 나머지는 Blender에서 빛까지 계산해 그림에 구운 모델이다. 조명 계산이 없어 기본 당구장보다 가볍다. **방의 크기, 의자, 냉장고, 점수판, 구경꾼의 자리는 `player.ts`, `crowd.ts`, `board.ts`의 값과 같아야 한다.** 온라인에서도 저마다 다르게 고르며 서버는 모른다.
-- 장소의 모델은 `scripts/venues/`의 Python으로 만든다. `blender -b --factory-startup --python-exit-code 1 --python scripts/venues/hanok.py -- <결과 폴더> [draft]`로 굽고, 나온 GLB를 `public/models/venues/`에 넣는다. `draft`는 1분쯤, 최종 화질은 5분쯤 걸린다. 한옥의 현판에는 나눔명조 글꼴 파일이 필요하다(`hanok.py`의 설명). 새 장소는 `kit.py`를 써서 만들고, `venue.ts`의 `VENUES`, `VENUE_NAMES`, `AIR`에 넣는다. 사람과 테이블은 구운 빛을 받지 않으므로 `AIR`에서 분위기를 맞춘다. 고친 뒤에는 `check:venues`로 눈으로 보고 양을 잰다.
+- 장소의 움직임은 `src/game/life.ts`에 있다. 시간 하나만 넘기면 그래픽 카드가 모두 계산하므로 CPU가 할 일이 없다. 루프탑의 창은 `rooftop-live.webp`의 값으로 깜빡인다(빨강 = 꺼졌다 켜질 창, 파랑 = 켜졌다 꺼질 빈 창, 초록 = 건물 꼭대기의 붉은 불). 값이 창마다의 차례이므로 **손실 압축을 하거나 부드럽게 섞어 읽으면 창이 얼룩진다.** 달리는 차는 `rooftop.py`가 건물에 가리지 않는 차로만 골라 하늘 메시에 적어 둔 `roads`를 따라간다. 먼 거리는 둥근 배경 그림이라, 차도 그 그림 바로 앞에 띄운다.
+- 장소의 모델은 `scripts/venues/`의 Python으로 만든다. `blender -b --factory-startup --python-exit-code 1 --python scripts/venues/hanok.py -- <결과 폴더> [draft]`로 굽고, 나온 GLB를 `public/models/venues/`에 넣는다. `draft`는 1분쯤, 최종 화질은 2~5분 걸린다. 루프탑은 `rooftop-live.webp`도 함께 넣는다. 한옥의 현판에는 나눔명조 글꼴 파일이 필요하다(`hanok.py`의 설명). 새 장소는 `kit.py`를 써서 만들고, `venue.ts`의 `VENUES`, `VENUE_NAMES`, `AIR`에 넣는다. 사람과 테이블은 구운 빛을 받지 않으므로 `AIR`에서 분위기를 맞춘다. 고친 뒤에는 `check:venues`로 눈으로 보고 양을 잰다.
 - 구경꾼 난입의 확률은 `shared/intruder.ts`, 바람의 세기는 `shared/physics/gust.ts`에 있다. 바람으로 바뀐 결과를 그대로 판정하고, 온라인에서는 서버가 정한다. 순위를 매기는 경기에서는 난입하지 않는다.
 - 상대가 파울, 미스큐를 하거나 아무 공도 못 맞히면 5초 안에 `T`로 세러머니를 할 수 있다. 동작은 `src/game/dance.ts`에 있으며 모두 새로 만들었다(하카도 분위기만 빌렸다). 누른 사람의 브라우저가 무작위로 고른 종류를 서버가 모두에게 알린다. 종류를 더하려면 `shared/protocol.ts`의 `DANCES`에 이름을, `dance.ts`의 `ROUTINES`에 동작과 소리를 넣고 `VERSION`을 올린다. 길이는 모두 `TAUNT.time`이다. 추는 사람은 걷고 뛸 수 있고 카메라가 따라간다(`followStage`). 다른 사람은 끝날 때까지 그 사람을 보며 움직이거나 칠 수 없다(`game.ts`의 `watching`). 서버가 같은 길이만큼 제한 시간을 늘린다. 공이 구르거나, 마시고 초크칠하던 것을 마저 하는 동안은 비추지 않는다. 고친 뒤에는 `node scripts/check-pose.ts <폴더> 이름 dances`로 본다(`chalk`는 초크칠하는 내 손).
 - 구경꾼의 동작은 `src/game/antics.ts`에 있다. 경기를 지켜보는 동작(`WATCHING`), 공이 멈췄을 때의 딴짓(`IDLING`), 일마다의 반응(`REACTIONS`)으로 나뉘고, 언제 무엇을 할지는 `crowd.ts`가 사람마다 따로 고른다. 팔을 든 채 멈춰 있지 않은지 `test/antics.test.ts`가 확인한다. 온라인에서도 화면마다 다르며 서버는 관여하지 않는다. 고친 뒤에는 `node scripts/check-pose.ts <폴더> 이름 crowd`로 본다.

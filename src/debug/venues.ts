@@ -10,6 +10,7 @@ const VIEWS: Record<string, Pose> = {
   left: { x: 3.2, y: -1.7, z: 1.59, yaw: 2.75, pitch: -0.1, fov: 65 },
   right: { x: -3.4, y: 1.9, z: 1.59, yaw: -0.5, pitch: -0.12, fov: 65 },
   stance: { x: -1.45, y: -0.25, z: 1.02, yaw: 0.2, pitch: -0.13, fov: 50 },
+  out: { x: 3.6, y: -3.2, z: 1.7, yaw: -0.85, pitch: -0.34, fov: 60 },   // 난간 밖
   edge: { x: 0.4, y: -3.1, z: 1.59, yaw: -1.9, pitch: -0.15, fov: 65 },
 };
 
@@ -32,6 +33,22 @@ async function open(venue: Venue, w: number, h: number): Promise<Scene> {
 export async function shots(venue: Venue, names: string[], w: number, h: number): Promise<string[]> {
   const s = await open(venue, w, h);
   return names.map(n => { s.setCamera(VIEWS[n]); s.render(); s.setCamera(VIEWS[n]); s.render(); return (s as any).renderer.domElement.toDataURL('image/jpeg', 0.9); });
+}
+
+/** 몇 초 사이에 화면에서 달라진 점의 비율(%)과 두 장의 그림. 사람은 움직이지 않으므로 장소의 움직임만 잡힌다 */
+export async function moved(venue: Venue, name: string, seconds: number, w: number, h: number) {
+  const s = await open(venue, w, h), gl = (s as any).renderer.getContext() as WebGL2RenderingContext, dpr = (s as any).renderer.getPixelRatio();
+  const [W, H] = [Math.floor(w * dpr), Math.floor(h * dpr)], urls: string[] = [], [a, b] = [30, 30 + seconds].map(t => {
+    performance.now = () => t * 1000;
+    for (let i = 0; i < 2; i++) { s.setCamera(VIEWS[name]); s.render(); }
+    const px = new Uint8Array(W * H * 4);
+    gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    urls.push((s as any).renderer.domElement.toDataURL('image/jpeg', 0.9));
+    return px;
+  });
+  let n = 0;
+  for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 24) n++;
+  return { share: n / (W * H) * 100, urls };
 }
 
 /** 그림이 다 그려질 때까지 기다리며 한 장에 걸리는 시간(ms)을 잰다. 화면 주사율에 묶이지 않는다. */

@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { birds, flicker, leaves, motes, sway, traffic, twinkle } from './life.ts';
+import type { Clock } from './life.ts';
 import { ROOM } from './player.ts';
 
 // 고를 수 있는 장소. 기본 당구장은 코드로 그리고, 나머지는 Blender에서 빛까지 미리 계산해 그림에 구운 모델이다.
@@ -18,11 +20,25 @@ const AIR: Record<Exclude<Venue, 'club'>, { sky: string; ground: string; power: 
 /** 그림자를 받는 판의 이름. 그림자를 끄면 이 판도 그리지 않는다 */
 export const FLOOR_SHADOW = 'floor-shadow';
 
+/**
+ * 장소의 시간(초)을 지금으로 맞춘다. 한 화면을 그리기 전마다 부른다. tall은 그리는 높이(px)
+ * prefers-reduced-motion이어도 멈추지 않는다. 공과 사람이 늘 움직이는 화면에서 멀고 작은 움직임이고, Windows의 애니메이션 효과만 꺼도 이 값이 켜져 까닭 모르게 멈춘 장소가 된다.
+ */
+export function breathe(venue: THREE.Object3D, tall: number): void {
+  const { clock, sized } = venue.userData as { clock?: Clock; sized?: THREE.ShaderMaterial[] };
+  // 오래 켜 두어도 그래픽 카드의 계산이 거칠어지지 않게 한 시간마다 처음으로 돌아간다
+  if (clock) clock.value = performance.now() / 1000 % 3600;
+  for (const m of sized ?? []) m.uniforms.uTall.value = tall;
+}
+
 /** 장소의 모델을 읽는다. 끝난 뒤 버리는 것은 부른 쪽의 몫이다. */
 export async function loadVenue(id: Exclude<Venue, 'club'>, anisotropy: number): Promise<THREE.Group> {
-  const { scene: g } = await new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}models/venues/${id}.glb`), air = AIR[id];
+  const folder = `${import.meta.env.BASE_URL}models/venues/`, air = AIR[id], clock: Clock = { value: 20 };
+  // 깜빡임 그림은 없어도 되는 꾸밈이라, 읽지 못하면 창의 불이 가만히 있을 뿐이다
+  const [{ scene: g }, live] = await Promise.all([new GLTFLoader().loadAsync(`${folder}${id}.glb`), id === 'rooftop' ? new THREE.TextureLoader().loadAsync(`${folder}rooftop-live.webp`).catch(() => null) : null]);
+  const extra: THREE.Object3D[] = [];
   g.traverse(o => {
-    if (o instanceof THREE.Points) { o.material = halo(); o.renderOrder = 2; return; }
+    if (o instanceof THREE.Points) { const m = halo(); flicker(m, clock); o.material = m; o.renderOrder = 2; return; }
     if (!(o instanceof THREE.Mesh)) return;
     const old = o.material as THREE.MeshStandardMaterial;
     if (o.name.startsWith('glass')) o.material = new THREE.MeshBasicMaterial({ color: '#a9c4e6', transparent: true, opacity: 0.07, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
@@ -33,6 +49,22 @@ export async function loadVenue(id: Exclude<Venue, 'club'>, anisotropy: number):
     }
     old.dispose();
   });
+  const made = (name: string) => (g.getObjectByName(name) as THREE.Mesh).material as THREE.MeshBasicMaterial;
+  if (live) {
+    live.flipY = false; // 모델의 그림과 같은 방향
+    live.generateMipmaps = false;
+    live.minFilter = live.magFilter = THREE.NearestFilter;
+    twinkle(made('sky'), live, clock);
+  }
+  if (id === 'rooftop') {
+    sway(made('leaf'), clock, 0.42, 0.85, 0.05);
+    extra.push(traffic(g.getObjectByName('sky')!.userData.roads, clock));
+  } else {
+    sway(made('yard'), clock, 1.5, 4, 0.07);
+    extra.push(leaves(clock), birds(clock), motes(clock));
+  }
+  g.add(...extra);
+  g.userData = { clock, live, sized: extra.map(o => (o as THREE.Mesh).material as THREE.ShaderMaterial).filter(m => m.uniforms.uTall) };
   // 구운 바닥은 그림자를 받지 못하므로, 그림자만 그리는 얇은 판을 덧댄다
   const shadow = new THREE.Mesh(new THREE.PlaneGeometry(ROOM.length, ROOM.width), new THREE.ShadowMaterial({ opacity: air.shadow, depthWrite: false }));
   shadow.name = FLOOR_SHADOW;
@@ -58,6 +90,7 @@ function halo(): THREE.PointsMaterial {
 
 /** 그래픽 메모리를 돌려준다. */
 export function dropVenue(g: THREE.Object3D): void {
+  (g.userData.live as THREE.Texture | undefined)?.dispose();
   g.traverse(o => {
     if (o instanceof THREE.HemisphereLight) o.dispose();
     if (!(o instanceof THREE.Mesh || o instanceof THREE.Points)) return;

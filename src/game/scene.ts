@@ -27,7 +27,7 @@ import type { BallView } from './playback.ts';
 import { isSoftware } from './quality.ts';
 import { ballTexture, clothTexture, diamondChart, floorTexture, paint, panelTexture, poster, SCONCE, shade, wallTexture, woodTexture } from './textures.ts';
 import type { Quality } from './quality.ts';
-import { dropVenue, FLOOR_SHADOW, loadVenue } from './venue.ts';
+import { breathe, dropVenue, FLOOR_SHADOW, loadVenue } from './venue.ts';
 import type { Venue } from './venue.ts';
 
 const COLORS: Record<BallColor, [string, string]> = { white: ['#f3efe2', '#c3322c'], yellow: ['#f2c21b', '#c3322c'], red: ['#c8201c', '#f3efe2'] };
@@ -367,6 +367,7 @@ export class Scene {
       this.camera.updateProjectionMatrix();
     }
     this.raise();
+    breathe(this.room, h);
     this.renderer.render(this.scene, this.camera);
   }
 
