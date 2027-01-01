@@ -57,6 +57,11 @@ i.yellow { background: #f2c21b; }
 .hud { position: fixed; inset: 0; pointer-events: none; text-shadow: 0 1px 3px #000; }
 .dot { position: absolute; left: 50%; top: 50%; width: 5px; height: 5px; margin: -2.5px; border-radius: 50%; background: #fffc; }
 .hint { position: absolute; left: 0; right: 0; bottom: 32px; margin: 0; text-align: center; font-size: 17px; white-space: pre-wrap; }
+.paces { display: block; }
+.hint.above .paces { display: inline; margin-left: 16px; } /* 위에서 볼 때는 한 줄 늘면 테이블을 가린다 */
+.touch .hint .paces { display: block; margin: 0; }
+.paces b { margin-left: 8px; white-space: nowrap; }
+@media (orientation: landscape) { .touch .hint.above { top: auto; bottom: 66px; left: var(--l); right: auto; max-width: 228px; text-align: left; font-size: 12px; } } /* 길을 가리지 않게 테이블 왼쪽 아래로 */
 .hint.aside { right: auto; left: 24px; max-width: min(33vw, 460px); text-align: left; font-size: 15px; line-height: 1.7; } /* 엎드렸을 때는 가운데 아래에 큐를 받치는 손이 있다 */
 .corner { position: absolute; right: 24px; bottom: 24px; display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }
 .info { display: contents; }

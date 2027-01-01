@@ -38,9 +38,9 @@ export class Forecaster {
 
   private open(): Worker {
     const worker = new Worker(new URL('./forecast.worker.ts', import.meta.url), { type: 'module' });
-    worker.onmessage = ({ data: { id, dots, marks } }: MessageEvent<Forecast & { id: number }>) => {
+    worker.onmessage = ({ data: { id, result } }: MessageEvent<{ id: number; result: Forecast }>) => {
       this.busy = false;
-      if (id === this.id) this.result = { dots, marks };
+      if (id === this.id) this.result = result;
       this.send();
     };
     return worker;

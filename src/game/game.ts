@@ -290,7 +290,7 @@ export class Game {
   /** 내가 막 친 충격. left는 남은 시간(초), power는 0~1 */
   private jolt = { left: 0, power: 0 };
   private lastSpeed: number | null = null;
-  /** 내가 마지막으로 친 세기. 예상 경로의 기준이다 */
+  /** 내가 마지막으로 친 세기. 예상 경로는 이보다 약할 때와 셀 때를 보여 준다 */
   private pace: number = PACE.first;
   private forecaster = new Forecaster();
   private miscue = false;

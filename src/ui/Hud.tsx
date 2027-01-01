@@ -5,6 +5,7 @@ import type { Game, View } from '../game/game.ts';
 import type { Net, NetView } from '../game/net.ts';
 import { Feed } from './Chat.tsx';
 import { praise } from '../game/feat.ts';
+import { PATH_COLOR, paces } from '../game/forecast.ts';
 import { answers, away, gone, SOON, Standing } from './Online.tsx';
 import { Result, Scoreboard } from './Scoreboard.tsx';
 import { SpinPad } from './SpinPad.tsx';
@@ -15,8 +16,11 @@ const WATCHING = '세러머니가 끝나면 내 시점으로 돌아갑니다';
 /** 쿠션을 많이 돌수록 큰 글자로 알린다 */
 const grade = (cushions: number) => Math.min(3, cushions - 2);
 
-/** 예상 경로는 세기에 따라 달라지므로 기준을 알려 준다 */
-const paceHint = (pace: number) => `예상 경로: ${pace.toFixed(1)} m/s로 칠 때`;
+/** 예상 경로의 색이 저마다 얼마나 세게 칠 때의 길인지 알려 준다 */
+function Paces({ pace }: { pace: number }) {
+  const { weak, strong } = paces(pace);
+  return <span className="paces">예상 경로 <b style={{ color: PATH_COLOR.weak }}>● 약하게 {weak.toFixed(1)}</b> <b style={{ color: PATH_COLOR.strong }}>● 세게 {strong.toFixed(1)}</b>{'\u00a0'}m/s</span>;
+}
 
 /** 혼자 칠 때만 되돌릴 수 있다 */
 const undoHint = (v: View) => v.canUndo ? '  ·  Z 되돌리기  ·  R 처음 배치' : '';
@@ -40,7 +44,7 @@ function touchHint(v: View, n: NetView): string {
   if (v.match && v.match.turn !== v.you) return v.online ? `${v.match.players[v.match.turn].name} 님이 칠 차례입니다` : 'AI가 칠 차례입니다';
   if (v.going) return '';
   if (v.mode === 'walk') return `${v.match?.ball === 1 ? '노란 공' : '흰 공'}을 칠 차례입니다`;
-  return `${v.stroke ? '위로 밀면 칩니다. 떼면 그만둡니다' : v.above ? '테이블을 누르거나 밀어서 겨냥하세요' : '화면을 밀어 겨냥하고, 오른쪽에서 당겼다가 밀어 치세요'}${v.pace === null ? '' : `\n${paceHint(v.pace)}`}`;
+  return `${v.stroke ? '위로 밀면 칩니다. 떼면 그만둡니다' : v.above ? '테이블을 누르거나 밀어 겨냥하세요' : '화면을 밀어 겨냥하고, 오른쪽에서 당겼다가 밀어 치세요'}`;
 }
 
 /** 줄은 항목 사이에서만 바뀌게 한다 */
@@ -78,7 +82,7 @@ function hintFor(v: View, n: NetView): string {
   }
   if (v.stroke === 'practice') return '연습 스트로크';
   if (v.stroke) return '당겼다가 앞으로 밀어 치세요';
-  return `왼쪽 버튼을 누른 채 당겼다 밀기  ·  WASD 당점${v.opening ? '  ·  B 다른 빨간 공 겨냥' : ''}  ·  X ${other(v)}${v.nextBody ? `  ·  V ${BODY[v.nextBody]}` : ''}  ·  E 일어나기\n${v.above ? '2 내 시점으로' : 'Space 누른 채 둘러보기  ·  2 위에서 보기'}${v.online ? '' : v.pace === null ? '  ·  G 예상 경로 보기' : `  ·  ${paceHint(v.pace)}  ·  G 감추기`}${undoHint(v)}`;
+  return `왼쪽 버튼을 누른 채 당겼다 밀기  ·  WASD 당점${v.opening ? '  ·  B 다른 빨간 공 겨냥' : ''}  ·  X ${other(v)}${v.nextBody ? `  ·  V ${BODY[v.nextBody]}` : ''}  ·  E 일어나기\n${v.above ? '2 내 시점으로' : 'Space 누른 채 둘러보기  ·  2 위에서 보기'}${v.online ? '' : `  ·  G 예상 경로 ${v.pace === null ? '보기' : '감추기'}`}${undoHint(v)}`;
 }
 
 export function Hud({ view, net, game }: { view: View; net: Net; game: Game }) {
@@ -104,7 +108,7 @@ export function Hud({ view, net, game }: { view: View; net: Net; game: Game }) {
         </div>
       )}
       {view.feat && <p key={view.feat.t} className={`feat g${grade(view.feat.cushions)}`} role="status"><b>{view.feat.cushions}쿠션!</b><span>{praise(view.feat.cushions)}</span></p>}
-      <p className={view.mode === 'stance' && !view.above && !TOUCH ? 'hint aside' : 'hint'}>{TOUCH ? touchHint(view, n) : whole(hint(view, n))}</p>
+      <p className={view.mode !== 'stance' ? 'hint' : view.above ? 'hint above' : TOUCH ? 'hint' : 'hint aside'}>{TOUCH ? touchHint(view, n) : whole(hint(view, n))}{view.pace !== null && <Paces pace={view.pace} />}</p>
       {view.online && <Feed net={net} n={n} typing={view.typing} done={() => game.setTyping(false)} />}
       {view.stats && <p className="stats">{view.stats}</p>}
       <div className="corner">

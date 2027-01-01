@@ -17,8 +17,8 @@ import { Label } from './label.ts';
 import { loadPeople } from './people.ts';
 import type { Look, People } from './people.ts';
 import { buildBeer, DrinkView } from './drink.ts';
-import { MAX_DOTS, MAX_MARKS } from './forecast.ts';
-import type { Forecast } from './forecast.ts';
+import { MAX_DOTS, MAX_MARKS, PATH_COLOR } from './forecast.ts';
+import type { Forecast, Trace } from './forecast.ts';
 import type { Pose } from './player.ts';
 import { BOARD, BoardView } from './board.ts';
 import type { Match } from '../../shared/rules/match.ts';
@@ -51,8 +51,8 @@ export class Scene {
   private readonly scene = new THREE.Scene();
   private readonly cue = buildCue();
   /** 예상 경로의 점과, 공이나 쿠션에 닿는 자리의 고리 */
-  private readonly dots = flock(new THREE.CircleGeometry(1, 10), MAX_DOTS, 0.85);
-  private readonly rings = flock(new THREE.RingGeometry(0.88, 1, 40), MAX_MARKS, 0.75);
+  private readonly dots = flock(new THREE.CircleGeometry(1, 10), 2 * MAX_DOTS, 0.9);
+  private readonly rings = flock(new THREE.RingGeometry(0.88, 1, 40), 2 * MAX_MARKS, 0.75);
   private forecast: Forecast | null = null;
   private bold = false;
   private readonly chalk = new ChalkView(buildCue());
@@ -368,28 +368,26 @@ export class Scene {
     this.renderer.shadowMap.needsUpdate = true;
   }
 
-  /** 내 공의 예상 경로를 점선으로, 닿는 자리를 고리로 그린다. null이면 지운다. bold면 멀리서도 보이게 점을 키운다. */
+  /** 내 공의 예상 경로를 점선으로, 닿는 자리를 고리로 그린다. 약한 길과 센 길은 색과 점의 크기가 다르다. null이면 지운다. bold면 멀리서도 보이게 점을 키운다. */
   setForecast(f: Forecast | null, bold: boolean): void {
     if (f === this.forecast && bold === this.bold) return;
     this.forecast = f;
     this.bold = bold;
     this.dots.visible = this.rings.visible = f !== null;
     if (!f) return;
-    const m = new THREE.Matrix4(), flat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2), at = new THREE.Vector3(), size = new THREE.Vector3(), color = new THREE.Color();
-    const near = new THREE.Color('#ffffff'), far = new THREE.Color('#6fa8d6');
-    const lay = (mesh: THREE.InstancedMesh, points: readonly Point[], height: number, scale: (k: number) => number) => {
-      mesh.count = points.length;
-      points.forEach((p, i) => {
-        const k = i / Math.max(1, points.length - 1);
-        mesh.setMatrixAt(i, m.compose(toThree(p.x, p.y, TABLE_HEIGHT + height, at), flat, size.setScalar(scale(k))));
-        // 멀리 갈수록 천의 색에 가까워진다
-        mesh.setColorAt(i, color.copy(near).lerp(far, k));
-      });
-      mesh.instanceMatrix.needsUpdate = true;
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    const m = new THREE.Matrix4(), flat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2), at = new THREE.Vector3(), size = new THREE.Vector3();
+    // 색을 구별하기 어려운 사람도 알아보게 약한 길은 작은 점, 센 길은 큰 점으로 놓는다
+    const paths: [Trace, THREE.Color, number][] = [[f.both, new THREE.Color(PATH_COLOR.both), 0.0075], [f.weak, new THREE.Color(PATH_COLOR.weak), 0.0062], [f.strong, new THREE.Color(PATH_COLOR.strong), 0.0085]];
+    this.dots.count = this.rings.count = 0;
+    const put = (mesh: THREE.InstancedMesh, p: Point, height: number, scale: number, color: THREE.Color) => {
+      mesh.setMatrixAt(mesh.count, m.compose(toThree(p.x, p.y, TABLE_HEIGHT + height, at), flat, size.setScalar(scale)));
+      mesh.setColorAt(mesh.count++, color);
     };
-    lay(this.dots, f.dots, 0.003, k => (0.0085 - 0.003 * k) * (bold ? 1.9 : 1));
-    lay(this.rings, f.marks, 0.0035, () => this.radius);
+    for (const [trace, color, dot] of paths) {
+      for (const p of trace.dots) put(this.dots, p, 0.003, dot * (bold ? 1.7 : 1), color);
+      for (const p of trace.marks) put(this.rings, p, 0.0035, this.radius, color);
+    }
+    for (const mesh of [this.dots, this.rings]) { mesh.instanceMatrix.needsUpdate = true; if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true; }
   }
 
   /** 벽의 점수판에 이 경기를 보여 준다. 시작하기 전이면 null */
@@ -446,7 +444,7 @@ export class Scene {
 
 /** 같은 모양을 여러 개 한 번에 그린다. 자리는 나중에 정한다. */
 function flock(shape: THREE.BufferGeometry, most: number, opacity: number): THREE.InstancedMesh {
-  const mesh = new THREE.InstancedMesh(shape, new THREE.MeshBasicMaterial({ transparent: true, opacity, depthWrite: false }), most);
+  const mesh = new THREE.InstancedMesh(shape, new THREE.MeshBasicMaterial({ transparent: true, opacity, depthWrite: false, toneMapped: false }), most);
   mesh.frustumCulled = false; // 자리가 바뀌어도 크기를 다시 재지 않으므로 화면 밖으로 잘못 보지 않게 한다
   mesh.visible = false;
   return mesh;

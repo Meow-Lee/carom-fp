@@ -129,11 +129,11 @@ const alone = withBrowser('chrome', '1000,800', async page => {
   await wait(400);
   for (let i = 0; i < 2; i++) { await finger('touchStart', ex, ey); await finger('touchMove', ex + 1, ey + 1); await finger('touchEnd'); await wait(60); }
   expect(await tip() === '당점 좌우 0, 상하 0', '두 번 누르면 가운데로 돌아간다');
-  await p.tap('예상 경로'); await p.sees('예상 경로: 3.0 m/s로 칠 때', 3); await wait(500);
+  await p.tap('예상 경로'); await p.sees('예상 경로 ● 약하게 2.1 ● 세게 3.9 m/s', 3); await wait(500);
   await clean('예상 경로를 켰을 때');
   await p.capture('touch-forecast');
   await p.tap('예상 경로'); await wait(200);
-  expect(!(await p.text()).includes('m/s로 칠 때'), '예상 경로를 켜고 끈다');
+  expect(!(await p.text()).includes('약하게'), '예상 경로를 켜고 끈다');
   await p.shoot(9);
   expect(/방금 샷 [\d.]+ m\/s/.test(await p.text()), `당겼다가 밀어 친다: ${await p.text()}`);
   await wait(700);
