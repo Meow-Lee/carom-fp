@@ -34,13 +34,19 @@ describe('예상 경로', () => {
       expect(apart(told.dots.at(-1)!, told.marks.at(-1)!)).toBeLessThan(0.08);
     }
   });
+  it('길이 처음 자리로 돌아와도 내 공 위에는 점을 두지 않는다', () => {
+    const back = all.filter(c => c.told.dots.some((p, i) => i > 0 && apart(p, c.told.dots[i - 1]) > 0.09));
+    expect(back.length).toBeGreaterThan(3);
+    for (const { told, balls, kind } of all) for (const p of told.dots) expect(apart(p, balls[0])).toBeGreaterThan(SETUPS[kind].table.radius * 1.5);
+  });
   it('점은 테이블 안에 고르게 놓이고 정한 수를 넘지 않는다', () => {
-    for (const { kind, told } of all) {
+    for (const { kind, told, balls } of all) {
       const { length, width } = SETUPS[kind].table;
       expect(told.dots.length).toBeLessThanOrEqual(MAX_DOTS);
       told.dots.forEach((p, i) => {
         expect(Math.abs(p.x) < length / 2 && Math.abs(p.y) < width / 2).toBe(true);
-        if (i) expect(apart(p, told.dots[i - 1])).toBeLessThan(0.08);
+        // 처음 공이 놓인 자리를 지날 때만 비운다
+        if (i && Math.min(apart(p, balls[0]), apart(told.dots[i - 1], balls[0])) > 0.1) expect(apart(p, told.dots[i - 1])).toBeLessThan(0.08);
       });
     }
   });

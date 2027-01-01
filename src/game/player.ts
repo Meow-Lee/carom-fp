@@ -30,8 +30,8 @@ const WALK_SPEED = 1.8;
 /** 엎드렸을 때 눈의 위치: 키 1에 대한 비율 (큐볼 뒤로, 천 위로) */
 const STANCE_BACK = 0.38, STANCE_UP = 0.2;
 
-/** roll은 고개를 기울인 각도(왼쪽이 +) */
-export interface Pose { x: number; y: number; z: number; yaw: number; pitch: number; fov: number; roll?: number }
+/** roll은 고개를 기울인 각도(왼쪽이 +), near는 이보다 가까운 것을 그리지 않는 거리 */
+export interface Pose { x: number; y: number; z: number; yaw: number; pitch: number; fov: number; roll?: number; near?: number }
 
 /** 자세마다 다른 시야. up과 back은 서서 엎드렸을 때에 대한 눈의 높이와 거리의 배수다. 눈은 늘 큐의 연장선 위에 있다. */
 export interface View { up: number; back: number; fov: number; roll: number }

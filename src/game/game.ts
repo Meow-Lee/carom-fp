@@ -33,6 +33,7 @@ import { FEAT_TIME, featOf } from './feat.ts';
 import type { Feat } from './feat.ts';
 import { bodiesFor, riseFrom, takeStance } from './bridge.ts';
 import type { Stand } from './bridge.ts';
+import { frameOf, pushAcross, spotAt, topPose, topYaw } from './overhead.ts';
 import { playerLooks } from './people.ts';
 import { Playback } from './playback.ts';
 import type { Net } from './net.ts';
@@ -58,6 +59,8 @@ const POSE_EVERY = 66;
 const HURRY = 2.6;
 /** 뛰어오르는 속도(m/s)와 중력. 0.35m쯤 뜬다 */
 const LEAP = 2.6, GRAVITY = 9.8;
+/** 엎드려 시점만 돌릴 때의 빠르기(라디안/초)와 돌릴 수 있는 끝: 좌우, 아래, 위 */
+const GAZE = { speed: 1.5, side: 2.8, down: 0.9, up: 0.8 };
 /** 온라인에서 자리마다 처음 서는 곳: 테이블의 네 모서리 바깥 */
 const SPAWNS = [{ x: -2.1, y: -1.5, yaw: 0.62 }, { x: 2.1, y: 1.5, yaw: 0.62 + Math.PI }, { x: -2.1, y: 1.5, yaw: -0.62 }, { x: 2.1, y: -1.5, yaw: Math.PI - 0.62 }];
 
@@ -137,6 +140,10 @@ export interface View {
   canJump: boolean;
   /** 벽의 점수판을 가까이서 보는 중 */
   board: boolean;
+  /** 위에서 내려다보는 중 */
+  above: boolean;
+  /** 혼자 칠 때, 방금 친 샷을 되돌릴 수 있음 */
+  canUndo: boolean;
   /** 방금 쿠션을 세 번 이상 돌아 득점한 샷 */
   feat: Feat | null;
   /** 켰을 때만 보이는 성능 정보 */
@@ -162,17 +169,22 @@ function crosses(a: Point, b: Point, block: Block): boolean {
   return from <= to;
 }
 
-/** 세러머니를 비추는 카메라: 춤추는 사람의 정면에 가장 가까우면서 테이블이나 사람에 가리지 않는 자리에 둔다. */
-function stagePose(at: Point, yaw: number, blocks: readonly Block[]): Pose {
+/** 세러머니를 비추는 카메라: 춤추는 사람의 정면에 가장 가까우면서 테이블이나 사람에 가리지 않는 자리에 둔다. near가 있으면 되도록 거기서 멀리 옮기지 않는다. */
+function stageSpot(at: Point, yaw: number, blocks: readonly Block[], near: Point | null): Point {
   let best = { x: 0, y: 0 }, least = Infinity;
   for (const away of [2.9, 2.5, 2.1]) for (let off = 0.3; off < Math.PI; off += 0.15) for (const side of [1, -1]) {
     const from = yaw + off * side, spot = { x: at.x + Math.cos(from) * away, y: at.y + Math.sin(from) * away };
     if (Math.abs(spot.x) > ROOM.length / 2 - 0.3 || Math.abs(spot.y) > ROOM.width / 2 - 0.3) continue;
-    const cost = off + (2.9 - away) + (blocks.some(b => crosses(at, spot, b)) ? 10 : 0);
+    const cost = off + (2.9 - away) + (blocks.some(b => crosses(at, spot, b)) ? 10 : 0) + (near ? 0.5 * Math.hypot(spot.x - near.x, spot.y - near.y) : 0);
     if (cost < least) { least = cost; best = spot; }
   }
+  return best;
+}
+
+/** from에 세운 카메라로 춤추는 사람을 본다. */
+function stagePose(from: Point, at: Point): Pose {
   const z = 1.45;
-  return { ...best, z, yaw: Math.atan2(at.y - best.y, at.x - best.x), pitch: -Math.atan2(z - 0.85, Math.hypot(at.x - best.x, at.y - best.y)), fov: 50 };
+  return { ...from, z, yaw: Math.atan2(at.y - from.y, at.x - from.x), pitch: -Math.atan2(z - 0.85, Math.hypot(at.x - from.x, at.y - from.y)), fov: 50 };
 }
 
 const freshBodies = () => Array.from({ length: MAX_PLAYERS }, rested);
@@ -194,12 +206,14 @@ export class Game {
   private playback: Playback | null = null;
   /** 이번 샷을 치기 전의 공 */
   private from: Point[] = this.balls;
+  /** 혼자 칠 때 방금 친 샷을 되돌릴 자리 */
+  private before: { balls: Point[]; bodies: Condition[] } | null = null;
   /** 마지막 난입 뒤에 친 샷의 수(온라인에서는 서버가 센다) */
   private quiet = 0;
   /** 방금 실수한 사람과, 다른 사람이 세러머니를 할 수 있는 때 */
   private mock: { shooter: number; until: number } | null = null;
   /** 다른 사람이 추는 세러머니와 그것을 본 시간(초) */
-  private rivalDance: { by: number; dance: Dance; time: number; /** 카메라로 비춘다. 움직이면 그만 본다 */ watch: boolean } | null = null;
+  private rivalDance: { by: number; dance: Dance; time: number; /** 자리를 몰라 비추지 못할 때는 false */ watch: boolean } | null = null;
   /** 내가 마지막으로 춘 세러머니 */
   private danced: Dance | null = null;
   /** 누가 빠졌는지처럼 잠시 알리는 말 */
@@ -207,8 +221,19 @@ export class Game {
   /** 세러머니를 할 때 3인칭으로 빠진 정도 0~1과, 그때의 카메라 */
   private outside = 0;
   private stage: Pose | null = null;
+  /** 춤을 시작할 때 보던 방향. 카메라는 끝까지 그 앞쪽에 머문다 */
+  private front = 0;
   /** 비추는 사람이 나인지 */
   private starring = false;
+
+  /** 위에서 내려다보는지와, 올라간 정도 0~1, 화면의 위쪽이 가리키는 방향 */
+  private above = false;
+  private over = 0;
+  private north = Math.PI / 2;
+  /** 엎드려 겨냥은 그대로 두고 시점만 돌린 각도(왼쪽과 위가 +), 돌리고 있는 방향, 제자리로 돌아가는 중인지 */
+  private gaze: Point = { x: 0, y: 0 };
+  private gazing: Point = { x: 0, y: 0 };
+  private gazeBack = false;
 
   /** 벽의 점수판을 보는지와, 그쪽으로 다가간 정도 0~1 */
   private reading = false;
@@ -253,7 +278,7 @@ export class Game {
   /** 친 뒤 큐가 따라 나가는 동안 남은 시간 */
   private follow = 0;
   private lastSpeed: number | null = null;
-  /** AI 대전에서 내가 마지막으로 친 세기. 예상 경로의 기준이다 */
+  /** 내가 마지막으로 친 세기. 예상 경로의 기준이다 */
   private pace: number = PACE.first;
   private forecaster = new Forecaster();
   private miscue = false;
@@ -432,9 +457,27 @@ export class Game {
     this.bodies = freshBodies();
     this.quiet = 0;
     this.mock = this.rivalDance = this.news = this.air = this.feat = this.fete = null;
-    this.reading = false;
+    this.reading = this.above = false;
+    this.before = null;
     this.scene.crowd.clear();
     this.balls = openingBalls(this.kind, 0);
+    this.standUp();
+    this.placeBalls();
+  }
+
+  /** 상대 없이 혼자 치는 중인지 */
+  private get alone(): boolean { return !this.match && !this.online; }
+
+  /** 혼자 칠 때 공을 처음 배치로 돌려놓는다. */
+  restart(): void { if (this.alone) this.reset(); }
+
+  /** 혼자 칠 때 방금 친 샷을 되돌린다. 공이 구르는 중에도 된다. */
+  undo(): void {
+    if (!this.alone || !this.before || this.stroke.kind) return;
+    this.playback = this.pending = this.call = this.feat = this.fete = null;
+    this.scene.crowd.clear();
+    ({ balls: this.balls, bodies: this.bodies } = this.before);
+    this.before = null;
     this.standUp();
     this.placeBalls();
   }
@@ -480,6 +523,8 @@ export class Game {
     this.mock = null;
     this.rivalDance = { by, dance, time: 0, watch: at !== null };
     this.reading = false;
+    this.route = null;
+    this.stroke.end();
     if (at) this.setStage(at, Math.atan2(foe.y - at.y, foe.x - at.x), false);
     this.scene.crowd.react('party', DANCE_TIME);
   }
@@ -580,6 +625,7 @@ export class Game {
     this.typing = false;
     this.nudging = 0;
     this.stick = { x: 0, y: 0 };
+    this.gazing = { x: 0, y: 0 };
     this.keys.clear();
     this.stroke.end();
     this.publish();
@@ -611,6 +657,11 @@ export class Game {
     const speed = 0.0022; // 마우스 1px에 도는 각도(라디안)
     if (this.mode === 'walk') return this.lookAround(e.movementX * speed, e.movementY * speed);
     if (this.stroke.kind) return this.moveCue(e.movementY, e.timeStamp);
+    if (this.above) {
+      const push = pushAcross(e.movementX, e.movementY, this.aim, this.north) * speed * 0.35;
+      return this.turnAim(this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? push * 0.15 : push, 0);
+    }
+    if (this.keys.has('Space')) return this.lookAside(e.movementX * speed, e.movementY * speed);
     const fine = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? 0.15 : 1;
     this.turnAim(e.movementX * speed * 0.35 * fine, e.movementY * speed * 0.35 * fine);
   }
@@ -629,7 +680,7 @@ export class Game {
   }
 
   private turnAim(right: number, down: number): void {
-    if (this.playback || this.follow > 0 || this.typing || this.stroke.kind) return;
+    if (this.playback || this.follow > 0 || this.typing || this.stroke.kind || this.watching) return;
     if (right) this.aimTo = null;
     this.aim -= right;
     this.look = Math.max(-0.5, Math.min(0.6, this.look - down));
@@ -638,8 +689,23 @@ export class Game {
 
   // 다 엎드리기 전에 잡아도 받는다. 화면이 잠깐 멈추면 엎드리는 시간이 늘어나, 기다리게 하면 누른 것이 사라진다
   private grabCue(kind: 'shoot' | 'practice', t: number): void {
-    if (this.playing && this.mode === 'stance' && !this.playback && this.follow <= 0) { this.followAim(1); this.stroke.begin(kind, t); }
+    if (!this.playing || this.mode !== 'stance' || this.playback || this.follow > 0 || this.watching) return;
+    this.followAim(1);
+    this.faceAim();
+    this.stroke.begin(kind, t);
   }
+
+  /** 엎드린 채 겨냥은 그대로 두고 시점만 돌린다. */
+  private lookAside(right: number, down: number): void {
+    if (this.mode !== 'stance' || this.above || this.watching) return;
+    this.gazeBack = false;
+    this.gaze = { x: Math.max(-GAZE.side, Math.min(GAZE.side, this.gaze.x - right)), y: Math.max(-GAZE.down, Math.min(GAZE.up, this.gaze.y - down)) };
+  }
+
+  /** 시점을 겨냥하는 쪽으로 되돌린다. */
+  faceAim(): void { this.gazeBack = true; this.gazing = { x: 0, y: 0 }; this.keys.delete('Space'); }
+  /** 엎드려 둘러보는 방향 패드를 민 정도: 오른쪽과 위, -1~1 */
+  peek(right: number, up: number): void { this.gazing = { x: right, y: up }; }
 
   private moveCue(dy: number, t: number): void {
     if (this.playback || this.follow > 0 || this.typing) return;
@@ -653,8 +719,26 @@ export class Game {
   swipe(dx: number, dy: number, ms: number): void {
     if (!this.playing) return;
     if (this.mode === 'walk') return this.lookAround(dx * LOOK, dy * LOOK);
+    if (this.above) { const push = pushAcross(dx, dy, this.aim, this.north); return this.turnAim(push * aimGain(push, ms), 0); }
     this.turnAim(dx * aimGain(dx, ms), dy * aimGain(dy, ms) * 0.5);
   }
+
+  /** 내려다보며 테이블을 누르면 그쪽을 겨냥한다. x와 y는 화면의 자리(px) */
+  aimAt(x: number, y: number): void {
+    if (!this.above || !this.settled || this.watching) return;
+    const ball = this.balls[this.cue], to = spotAt(this.setup.table, this.frameNow(), this.north, x, y);
+    if (Math.hypot(to.x - ball.x, to.y - ball.y) > 0.06) this.aimTo = Math.atan2(to.y - ball.y, to.x - ball.x);
+  }
+
+  /** 위에서 내려다보거나 그만둔다. 걷거나 겨냥하거나 공이 구를 때 모두 된다. */
+  toggleAbove(): void {
+    if (!this.playing || this.watching) return;
+    this.above = !this.above;
+    this.reading = false;
+    if (this.above) this.north = topYaw(this.mode === 'stance' ? this.aim : this.yaw);
+  }
+
+  private frameNow() { return frameOf(this.canvas.clientWidth, this.canvas.clientHeight, TOUCH); }
 
   /** 조이스틱으로 걷는다. 걸어가던 길이 있으면 그만둔다. */
   stroll(right: number, forward: number): void {
@@ -663,7 +747,7 @@ export class Game {
   }
 
   /** 칠 공이 가까우면 서 있는 쪽에서 그대로 엎드리고, 멀면 공 뒤로 걸어가 엎드린다. */
-  hit(): void { if (this.near) this.address(); else this.goHit(); }
+  hit(): void { if (this.watching) return; if (this.near) this.address(); else this.goHit(); }
 
   /** 큐 자리를 누르고, 움직이고, 뗀다. height는 큐 자리의 높이(px) */
   cueDown(t: number): void { this.grabCue('shoot', t); }
@@ -695,7 +779,7 @@ export class Game {
 
   /** 냉장고까지 가서 마신다. */
   goDrink(): void {
-    if (this.mode === 'stance' || !this.thirsty) return;
+    if (this.watching || this.mode === 'stance' || !this.thirsty) return;
     if (atFridge(this.at)) return this.takeBeer();
     const { table } = this.setup, front = { x: FRIDGE.x, y: FRIDGE.y - 0.9 };
     this.go([{ x: table.length / 2 + WALKWAY, y: table.width / 2 + WALKWAY }, front], at => Math.atan2(FRIDGE.y - at.y, FRIDGE.x - at.x), () => this.takeBeer());
@@ -749,8 +833,8 @@ export class Game {
   chalkUp(): void { this.begin('chalk'); }
   taunt(): void { this.startTaunt(); }
   again(): void { if (this.online) this.online.net.send({ type: 'rematch' }); else this.newMatch(); }
-  /** 예상 경로를 켜거나 끈다. AI 대전에서만 된다. */
-  toggleGuide(): void { if (this.bot) this.change({ guide: !this.settings.guide }); }
+  /** 예상 경로를 켜거나 끈다. 온라인에서는 안 된다. */
+  toggleGuide(): void { if (!this.online) this.change({ guide: !this.settings.guide }); }
 
   private wheel(e: WheelEvent): void {
     if (this.playing && this.mode === 'stance') this.posture = Math.max(0.7, Math.min(2.2, this.posture + Math.sign(e.deltaY) * 0.1));
@@ -765,7 +849,7 @@ export class Game {
     }
     if (['Space', 'Tab', 'ArrowUp', 'ArrowDown'].includes(e.code)) e.preventDefault();
     this.keys.add(e.code);
-    if (e.repeat) return;
+    if (e.repeat || this.watching) return;
     if (e.code === 'KeyE') { if (this.mode === 'stance') this.standUp(); else this.address(); }
     if (e.code === 'KeyX') this.swapHand();
     if (e.code === 'KeyV') this.swapBody();
@@ -777,7 +861,9 @@ export class Game {
     if (e.code === 'Tab') this.toggleBoard();
     if (e.code === 'Digit1' || e.code === 'Numpad1') this.takeBeer();
     if (e.code === 'KeyF') { this.statsOn = !this.statsOn; this.stats = null; this.counted = { frames: 0, since: performance.now() }; }
-    if (e.code === 'KeyR' && this.match && this.match.winner !== null) this.again();
+    if (e.code === 'Digit2' || e.code === 'Numpad2') this.toggleAbove();
+    if (e.code === 'KeyR') { if (this.alone) this.restart(); else if (this.match && this.match.winner !== null) this.again(); }
+    if (e.code === 'KeyZ') this.undo();
     if (e.code === 'KeyG') this.toggleGuide();
   }
 
@@ -794,12 +880,12 @@ export class Game {
     return this.ready && Math.hypot(ball.x - this.at.x, ball.y - this.at.y) <= REACH;
   }
 
-  private get canJump(): boolean { return this.playing && this.mode === 'walk' && this.crouch === 0 && !this.air && !this.reading && !isDance(this.act?.kind); }
+  private get canJump(): boolean { return this.playing && this.mode === 'walk' && this.crouch === 0 && !this.air && !this.reading && !this.watching; }
 
   /** 벽의 점수판을 가까이서 보거나 그만 본다. 움직여도 돌아온다. */
   toggleBoard(): void {
     if (this.reading) this.reading = false;
-    else if (this.playing && this.mode === 'walk' && this.crouch === 0 && !this.route && !isDance(this.act?.kind)) this.reading = true;
+    else if (this.playing && !this.watching && this.mode === 'walk' && this.crouch === 0 && !this.route && !isDance(this.act?.kind)) this.reading = true;
   }
 
   private get thirsty(): boolean { return canDrink(this.bodies[this.me]) && (this.match?.winner ?? null) === null; }
@@ -817,6 +903,7 @@ export class Game {
     this.look = this.side = this.top = 0;
     this.miscue = false;
     this.stand = this.wish = this.aimTo = null;
+    this.gaze = { x: 0, y: 0 };
     this.left = this.settings.left;
     this.updateLift();
   }
@@ -825,6 +912,7 @@ export class Game {
     this.stroke.end();
     this.follow = 0;
     this.route = this.aimTo = null;
+    this.gaze = { x: 0, y: 0 };
     if (this.mode !== 'stance') return;
     this.mode = 'walk';
     if (this.stand) this.at = riseFrom(this.stand, this.setup.table, WALKWAY);
@@ -853,6 +941,7 @@ export class Game {
 
   /** 지금 차례인 사람이 친다. */
   private strike(shot: Shot): void {
+    if (this.alone) this.before = { balls: this.balls, bodies: this.bodies };
     const { turn } = this, slip = slips(this.bodies[turn], shot.side, shot.top, this.luck);
     this.launch({ ...shot, slip });
     // 온라인에서는 서버가 세고 다음 난수를 보낸다
@@ -947,7 +1036,7 @@ export class Game {
     this.danced = dance;
     const { shooter } = this.mock!;
     this.mock = this.call = null;
-    // 상대(없으면 테이블)를 바라보고 춘다
+    // 상대(없으면 테이블)를 바라보고 시작한다. 그 뒤에는 추면서 걷고 뛸 수 있다
     const face = this.scene.rivalAt(shooter) ?? { x: 0, y: 0 };
     this.yaw = Math.atan2(face.y - this.at.y, face.x - this.at.x);
     this.pitch = -0.1;
@@ -958,17 +1047,38 @@ export class Game {
 
   /** 춤추는 사람을 정면에서 비출 카메라를 놓는다. */
   private setStage(at: Point, yaw: number, starring: boolean): void {
-    const { length, width } = this.setup.table, edge = 2 * TABLE_EDGE + 0.1;
-    this.stage = stagePose(at, yaw, [{ x: 0, y: 0, w: length + edge, d: width + edge }, BENCH, FRIDGE, ...CROWD_BLOCKS]);
+    this.front = yaw;
+    this.stage = stagePose(stageSpot(at, yaw, this.hurdles, null), at);
     this.starring = starring;
   }
 
-  /** 다른 사람의 세러머니를 보는 중. 공이 구르거나 내가 엎드려 있거나 다른 동작을 하면 보던 화면을 그대로 둔다. */
-  private get watching(): boolean { return this.rivalDance !== null && this.rivalDance.watch && this.playing && this.mode === 'walk' && this.crouch === 0 && !this.playback && !this.route && !this.act; }
+  /** 세러머니를 비추는 카메라와 춤추는 사람 사이를 막는 것들 */
+  private get hurdles(): Block[] {
+    const { length, width } = this.setup.table, edge = 2 * TABLE_EDGE + 0.1;
+    return [{ x: 0, y: 0, w: length + edge, d: width + edge }, BENCH, FRIDGE, ...CROWD_BLOCKS];
+  }
+
+  /** 춤추는 사람이 움직이면 카메라도 부드럽게 따라간다. */
+  private followStage(at: Point, dt: number): void {
+    const now = this.stage!, to = stageSpot(at, this.front, this.hurdles, now), k = 1 - Math.exp(-dt * 3.5);
+    this.stage = stagePose({ x: now.x + (to.x - now.x) * k, y: now.y + (to.y - now.y) * k }, at);
+  }
+
+  /** 다른 사람의 세러머니를 보는 중. 끝날 때까지 움직이거나 칠 수 없다. 서버가 그만큼 제한 시간을 늘려 준다. 마시거나 초크칠하던 것은 마저 한다. */
+  private get watching(): boolean { return this.rivalDance !== null && this.rivalDance.watch && this.playing && !this.playback && this.follow <= 0 && !this.act; }
+
+  /** 위에서 내려다보거나, 겨냥은 그대로 두고 고개만 돌린 시점 */
+  private seeFrom(dt: number, eye: Pose): Pose {
+    this.over = Math.max(0, Math.min(1, this.over + (this.above ? dt : -dt) / 0.4));
+    const { x, y } = this.gaze, seen = x || y ? { ...eye, yaw: eye.yaw + x * this.crouch, pitch: Math.max(-1.4, Math.min(0.9, eye.pitch + y * this.crouch)) } : eye;
+    if (this.over === 0) return seen;
+    const top = topPose(this.setup.table, this.frameNow(), this.north);
+    return this.over === 1 ? top : { ...blendPose(seen, top, this.over), near: top.near! * Math.max(0, this.over * 2 - 1) };
+  }
 
   /** 세러머니를 하는 동안 춤추는 사람을 비추고, 내 것이면 내 모습도 보여 주고 박자에 맞춰 소리를 낸다. */
-  private playDance(dt: number, eye: Pose): Pose {
-    const { act } = this, dancing = isDance(act?.kind) ? act!.kind : null;
+  private playDance(dt: number, eye: Pose, seen: Pose): Pose {
+    const { act } = this, dancing = isDance(act?.kind);
     this.outside = Math.max(0, Math.min(1, this.outside + (dancing || this.watching ? dt : -dt) / 0.4));
     if (this.rivalDance !== null) {
       const { by, dance, time: before } = this.rivalDance, time = this.rivalDance.time += dt;
@@ -976,9 +1086,11 @@ export class Game {
       // 상대가 도중에 그만두면 같이 멈춘다
       if (time > DANCE_TIME || (time > 0.7 && !isDance(this.scene.rivalAct(by)))) this.rivalDance = null;
     }
-    const body: AvatarPose = { x: eye.x, y: eye.y, z: eye.z, yaw: eye.yaw, pitch: eye.pitch, fx: this.at.x, fy: this.at.y, up: this.air?.up ?? 0, cue: null, act: dancing };
-    this.scene.setSelf(this.starring && this.outside > 0.25 ? body : null, this.height, dt);
-    return this.outside > 0 && this.stage ? blendPose(eye, this.stage, this.outside) : eye;
+    const star = dancing ? this.at : this.rivalDance && this.scene.rivalAt(this.rivalDance.by);
+    if (star && this.stage) this.followStage(star, dt);
+    const body: AvatarPose = { x: eye.x, y: eye.y, z: eye.z, yaw: eye.yaw, pitch: eye.pitch, fx: this.at.x, fy: this.at.y, up: this.air?.up ?? 0, cue: null, act: act?.kind ?? null, left: this.settings.left };
+    this.scene.setSelf((this.starring && this.outside > 0.25) || (this.over > 0.25 && this.mode === 'walk' && this.crouch === 0) ? body : null, this.height, dt);
+    return this.outside > 0 && this.stage ? blendPose(seen, this.stage, this.outside) : seen;
   }
 
   /** 점수판을 보는 동안 카메라를 그 앞으로 옮긴다. */
@@ -993,7 +1105,7 @@ export class Game {
 
   /** 서 있을 때만 한다. 걷거나 공을 보면서도 할 수 있고, 초크칠은 저절로 걸어가는 중에도 된다. */
   private begin(kind: Act): void {
-    if (this.mode === 'walk' && !this.act && (kind === 'chalk' || !this.route)) this.act = { kind, time: 0 };
+    if (this.mode === 'walk' && !this.act && !this.watching && (kind === 'chalk' || !this.route)) this.act = { kind, time: 0 };
   }
 
   private takeBeer(): void {
@@ -1061,12 +1173,12 @@ export class Game {
 
     const goal = viewOf(this.stand?.body ?? 'stand', this.left), ease = Math.min(1, dt * 7);
     for (const k of ['up', 'back', 'fov', 'roll'] as const) this.sight[k] += (goal[k] - this.sight[k]) * ease;
-    const pose = this.pose(), view = this.readBoard(dt, this.playDance(dt, pose));
+    const pose = this.pose(), view = this.readBoard(dt, this.playDance(dt, pose, this.seeFrom(dt, pose)));
     // 온라인에서는 다른 탭에 다녀온 시간만큼 건너뛰어 상대와 맞춘다
     if (this.playback) this.play(this.online ? gap / 1000 : dt, pose);
     this.scene.setCamera(view);
     const tip = this.follow > 0 ? -0.12 * Math.min(1, (0.45 - this.follow) / 0.08) : this.stroke.gap;
-    this.scene.setAiming(this.mode === 'stance' ? Math.hypot(pose.x - this.stancePoint.x, pose.y - this.stancePoint.y) : null);
+    this.scene.setAiming(this.mode === 'stance' && !this.above ? Math.hypot(pose.x - this.stancePoint.x, pose.y - this.stancePoint.y) : null);
     // 메뉴를 연 동안 AI는 멈춰 기다린다
     if (this.bot && this.playing) this.scene.setRival(this.bot.seat, this.bot.update(dt, this.situation()), this.cue);
     if (this.online || this.bot) this.scene.updateRivals(dt, this.playback ? this.from : this.balls);
@@ -1076,10 +1188,10 @@ export class Game {
     } else this.scene.hideCue();
     this.scene.setBridge(this.mode === 'stance' ? this.stand : null, this.stancePoint, this.aim, this.lift, this.top, (this.crouch - 0.5) * 2, dt);
     const { act } = this;
-    this.scene.setChalk(act?.kind === 'chalk' ? act.time / CHALK_TIME : null, this.settings.left);
-    this.scene.setDrink(act?.kind === 'beer' ? act.time / DRINK_TIME : null);
+    this.scene.setChalk(act?.kind === 'chalk' && !this.over ? act.time / CHALK_TIME : null, this.settings.left);
+    this.scene.setDrink(act?.kind === 'beer' && !this.over ? act.time / DRINK_TIME : null);
     this.scene.setHaze(this.playing ? haze(this.bodies[this.me].drunk, now / 1000) * BLUR : 0);
-    this.scene.setForecast(this.foresee());
+    this.scene.setForecast(this.foresee(), this.above);
     for (const s of this.scene.updateCrowd(dt, this.watched())) { if (s === 'step') this.sound.step(); else if (s === 'blow') this.sound.blow(); else this.sound.laugh(); }
     this.scene.render();
     this.publish();
@@ -1113,12 +1225,13 @@ export class Game {
     const held = (a: string, b: string) => Number(this.keys.has(a) || this.keys.has(b));
     const forward = held('KeyW', 'ArrowUp') - held('KeyS', 'ArrowDown') + (this.mode === 'walk' ? this.stick.y : 0);
     const right = held('KeyD', 'ArrowRight') - held('KeyA', 'ArrowLeft') + (this.mode === 'walk' ? this.stick.x : 0);
-    if (isDance(this.act?.kind) && (forward || right)) this.act = null;
-    // 걷던 중에 시작됐을 수도 있으므로 처음 1초 동안은 움직여도 계속 비춘다
-    if (this.rivalDance && this.rivalDance.time > 1 && (forward || right || this.route || this.act)) this.rivalDance.watch = false;
+    if (this.watching) return;
     if (forward || right || this.route) this.reading = false;
     if (this.mode === 'stance') this.followAim(Math.min(1, dt * 7));
     if (this.nudging && this.mode === 'stance') this.turnAim(this.nudging * NUDGE * dt, 0);
+    if (this.gazing.x || this.gazing.y) this.lookAside(this.gazing.x * GAZE.speed * dt, -this.gazing.y * GAZE.speed * dt);
+    // PC에서는 Space를 누르고 있는 동안만 둘러본다
+    else if (this.gazeBack || (!TOUCH && !this.keys.has('Space'))) { const { x, y } = this.gaze, k = Math.hypot(x, y) < 0.002 ? 0 : Math.exp(-dt * 8); if (x || y) this.gaze = { x: x * k, y: y * k }; }
     if (this.route) {
       const { path, face, then } = this.route;
       if (!path.done) this.at = path.step(dt);
@@ -1128,7 +1241,13 @@ export class Game {
       // 뛰어올랐으면 내려오고, 초크칠하던 중이면 마저 한 뒤에 엎드린다
       if (path.done && !this.air && !this.act) { this.route = null; then(); }
     } else if (this.mode === 'walk') {
-      this.at = walk(this.at, this.yaw, forward, right, dt, this.setup.table, [BENCH, FRIDGE, ...CROWD_BLOCKS]);
+      // 카메라가 눈에서 떨어져 있으면 화면에 보이는 방향대로 걷고, 몸은 가는 쪽을 본다
+      const afar = isDance(this.act?.kind) ? this.stage!.yaw : this.above ? this.north : null, was = this.at;
+      this.at = walk(was, afar ?? this.yaw, forward, right, dt, this.setup.table, [BENCH, FRIDGE, ...CROWD_BLOCKS]);
+      if (afar !== null && (forward || right)) {
+        const to = afar + Math.atan2(-right, forward);
+        this.yaw += Math.atan2(Math.sin(to - this.yaw), Math.cos(to - this.yaw)) * Math.min(1, dt * 9);
+      }
     } else if ((forward || right) && !this.stroke.kind && !this.playback) {
       Object.assign(this, fitTip(this.side + right * dt * 0.5, this.top + forward * dt * 0.5));
       this.updateLift();
@@ -1169,7 +1288,7 @@ export class Game {
   }
 
   /** 예상 경로를 보여 줄 때인지. 온라인에서는 설정이 켜져 있어도 보여 주지 않는다. */
-  private get foreseeing(): boolean { return this.bot !== null && this.settings.guide && this.mode === 'stance' && !this.playback && this.follow <= 0; }
+  private get foreseeing(): boolean { return !this.online && this.settings.guide && this.mode === 'stance' && !this.playback && this.follow <= 0; }
 
   /** 지금 겨냥대로 치면 내 공이 갈 길. 큐를 당기는 동안에는 당기기 전의 길을 그대로 둔다. */
   private foresee(): Forecast | null {
@@ -1195,6 +1314,7 @@ export class Game {
       match: this.match, finishing: this.match !== null && this.match.winner === null && needsFinish(this.match), call: this.call,
       notice: this.notice(), canTaunt: this.mockable, canJump: this.canJump,
       opening: this.canRetarget, watching: this.watching,
+      above: this.above, canUndo: this.alone && this.before !== null,
       typing: this.typing, board: this.reading, feat: this.fete && performance.now() < this.fete.until ? this.fete.feat : null,
       software: this.scene.software, stats: this.stats, settings: this.settings,
     };

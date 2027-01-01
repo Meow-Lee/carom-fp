@@ -25,10 +25,10 @@ export function Menu({ game, net, view }: { game: Game; net: Net; view: View }) 
     setMessage('브라우저가 아직 마우스를 넘겨주지 않았습니다. 1~2초 뒤 다시 눌러 주세요.');
   });
   const submit = () => {
-    if (!match || match.winner !== null) game.newMatch();
+    if (match ? match.winner !== null : !settings.solo) game.newMatch();
     void start();
   };
-  const label = !match ? '대결 시작' : match.winner === null ? '이어서 하기' : '다시 대결';
+  const label = !match ? (settings.solo ? '혼자 치기' : '대결 시작') : match.winner === null ? '이어서 하기' : '다시 대결';
 
   return (
     <div className="menu">
@@ -66,13 +66,16 @@ function Gestures() {
         <dt>오른쪽 큐 자리</dt><dd>아래로 당겼다가 위로 밀어 치기. 빨리 밀수록 셉니다</dd>
         <dt>공 그림</dt><dd>아무 데나 잡고 밀어서 당점 옮기기, 두 번 누르면 가운데</dd>
         <dt>◀ ▶</dt><dd>누르고 있으면 아주 조금씩 겨냥</dd>
-        <dt>예상 경로</dt><dd>AI 대전에서 엎드려, 내 공이 갈 길을 보거나 감추기</dd>
+        <dt>왼쪽 방향 패드</dt><dd>엎드려서: 겨냥은 그대로 두고 시점만 돌리기. 가운데를 누르면 돌아옵니다</dd>
+        <dt>위에서</dt><dd>테이블을 위에서 내려다보기. 엎드렸을 때 테이블을 누르면 그쪽을 겨냥합니다</dd>
+        <dt>예상 경로</dt><dd>엎드려서: 내 공이 갈 길을 보거나 감추기. 온라인에는 없습니다</dd>
+        <dt>되돌리기 · 처음 배치</dt><dd>혼자 칠 때: 방금 친 샷 되돌리기 · 공을 처음 자리로</dd>
         <dt>공 바꾸기</dt><dd>4구 초구에서 먼저 맞힐 빨간 공 바꾸기</dd>
         <dt>왼손으로</dt><dd>이번 샷만 손을 바꿔 치기</dd>
         <dt>걸터앉기</dt><dd>자리가 되면 앉거나 다리를 걸치고 치기</dd>
         <dt>초크칠 · 점프</dt><dd>서 있거나 걸으면서 큐 끝에 초크칠하기 · 뛰어오르기</dd>
         <dt>점수판</dt><dd>벽의 점수판을 가까이서 보기</dd>
-        <dt>세러머니</dt><dd>상대가 실수한 직후. 누를 때마다 다른 동작이 나옵니다</dd>
+        <dt>세러머니</dt><dd>상대가 실수한 직후. 누를 때마다 다른 동작이 나오고, 추면서 걷고 뛸 수 있습니다</dd>
       </dl>
   );
 }
@@ -83,9 +86,10 @@ function Keys() {
         <dt>WASD</dt><dd>걷기 / 엎드리면 당점 이동</dd>
         <dt>E</dt><dd>엎드리기, 일어나기</dd>
         <dt>Q</dt><dd>초크칠</dd>
-        <dt>Space</dt><dd>점프</dd>
+        <dt>Space</dt><dd>점프 / 엎드리면 누른 채 시점만 돌리기</dd>
         <dt>1</dt><dd>냉장고 앞에서 맥주 마시기</dd>
-        <dt>T</dt><dd>상대가 실수한 직후 세러머니. 누를 때마다 다른 동작이 나옵니다</dd>
+        <dt>2</dt><dd>테이블을 위에서 내려다보기</dd>
+        <dt>T</dt><dd>상대가 실수한 직후 세러머니. 누를 때마다 다른 동작이 나오고, 추면서 걷고 뛸 수 있습니다</dd>
         <dt>Enter</dt><dd>온라인에서 채팅</dd>
         <dt>X · V</dt><dd>엎드려서: 손 바꾸기 · 걸터앉기나 다리 걸치기</dd>
         <dt>B</dt><dd>4구 초구: 먼저 맞힐 빨간 공 바꾸기</dd>
@@ -93,8 +97,9 @@ function Keys() {
         <dt>오른쪽 버튼</dt><dd>공을 치지 않는 연습 스트로크</dd>
         <dt>Shift · 휠</dt><dd>세밀하게 겨냥 · 상체 높이</dd>
         <dt>C · F</dt><dd>당점 가운데로 · 성능 표시</dd>
-        <dt>G</dt><dd>AI 대전: 예상 경로를 켜고 끄기</dd>
+        <dt>G</dt><dd>예상 경로를 켜고 끄기(온라인 제외)</dd>
         <dt>R</dt><dd>경기가 끝난 뒤 다시 대결</dd>
+        <dt>Z · R</dt><dd>혼자 칠 때: 되돌리기 · 처음 배치</dd>
         <dt>Tab</dt><dd>벽의 점수판을 가까이서 보기</dd>
         <dt>Esc</dt><dd>메뉴</dd>
       </dl>
@@ -114,23 +119,24 @@ export function ModeChoice({ value, change }: { value: Settings['mode']; change:
   return <Choice label="방식" value={value} options={{ ai: 'AI 대전', online: '온라인' }} onChange={mode => change({ mode })} />;
 }
 
-const LEVEL_NAMES: Record<Level, string> = { easy: '쉬움', normal: '보통', hard: '어려움' };
+const RIVALS: Record<Level | 'none', string> = { none: '없음(혼자 치기)', easy: 'AI 쉬움', normal: 'AI 보통', hard: 'AI 어려움' };
 
 function Setup({ settings, change }: { settings: Settings; change: (p: Partial<Settings>) => void }) {
-  const { mode, kind, rules, level, guide } = settings;
+  const { mode, kind, rules, level, solo, guide } = settings;
   return (
     <>
       <ModeChoice value={mode} change={change} />
       <Choice label="종목" value={kind} options={{ three: SETUPS.three.name, four: SETUPS.four.name }} onChange={kind => change({ kind })} />
-      <Choice label="AI 실력" value={level} options={LEVEL_NAMES} onChange={level => change({ level })} />
-      <BodyFields settings={settings} kind={kind} target change={change} />
+      <Choice label="상대" value={solo ? 'none' : level} options={RIVALS} onChange={v => change(v === 'none' ? { solo: true } : { solo: false, level: v })} />
+      {solo && <small>점수를 세지 않고 계속 칩니다. 방금 친 샷을 되돌리거나 처음 배치로 돌아갈 수 있습니다.</small>}
+      <BodyFields settings={settings} kind={kind} target={!solo} change={change} />
       <small>키에 맞춰 눈높이가 바뀝니다. 공의 움직임은 같습니다.</small>
       <fieldset>
         <legend>도움</legend>
         <label><input type="checkbox" checked={guide} onChange={e => change({ guide: e.target.checked })} />예상 경로 보기</label>
         <small>엎드려 겨냥하면 내 공이 갈 길을 점선으로 보여 줍니다. 온라인에서는 쓸 수 없습니다.</small>
       </fieldset>
-      {kind === 'four' && <FourRules rules={rules} change={change} />}
+      {kind === 'four' && !solo && <FourRules rules={rules} change={change} />}
     </>
   );
 }

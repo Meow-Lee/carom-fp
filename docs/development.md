@@ -22,6 +22,7 @@ npm run check:live     # 배포한 서버에서 샷의 결과, 응답 시간, �
 npm run dev:cloud      # Cloudflare 실행 환경으로 켜기
 npm run share          # 이 PC의 게임을 임시 인터넷 주소로 열기(cloudflared 필요)
 npm run check:touch    # 휴대폰 크기의 화면을 손가락 입력으로 조작하고, PC 화면과 대결해 봄
+npm run check:view     # 혼자 치기, 위에서 내려다보기, 시점만 돌리기를 휴대폰과 PC 화면에서 조작해 봄
 npm run check:venues -- 폴더   # 장소마다 여러 자리에서 찍어 저장함. 뒤에 장소 이름과 cost를 붙이면 그리는 데 드는 양을 잼
 npm run check:party    # 채팅, 맥주, 세러머니, 삑사리, 난입이 온라인 두 화면에서 같은지 봄
 npm run check:feat     # 상대가 3쿠션으로 득점할 때의 글자와 소리, 벽의 점수판을 봄
@@ -45,12 +46,14 @@ npm run check:four     # 네 브라우저로 4인 개인전, 도중에 빠지기
 - 엎드릴 때 설 자리와 큐를 받치는 방법은 `src/game/bridge.ts`가 고른다. 왼손과 오른손, 서기(`stand`), 걸터앉기(`sit`), 다리 걸치기(`leg`)가 있고, 왼손 자세는 오른손 자세를 뒤집어 구한다. 보조대(레스트)는 쓰지 않는다. 자세마다 다른 시야는 `player.ts`의 `VIEWS`에 있다. 물리엔진 없이 공, 쿠션, 테이블과 겹치는지만 확인한다. 모습일 뿐이라 샷에는 영향이 없다. 고친 뒤에는 `node scripts/check-pose.ts <폴더>`로 여러 자세를 한 장에 찍어 눈으로 본다. 큐와 손이 맞닿는 곳은 `node scripts/check-pose.ts <폴더> 이름 hands`로 가까이서 본다. 손의 자리는 손가락 뿌리 뼈(`Middle2`)로 잰다. `Middle1`은 손목 바로 앞에 있어 쓰면 큐가 손목에 걸린다.
 - 채팅은 `shared/chat.ts`의 길이와 횟수 한도를 서버가 지키게 한다. DB에 저장하지 않고 방마다 최근 30개만 메모리에 둔다.
 - AI 상대는 샷을 고르는 머리(`src/game/brain.ts`)와 걷고 엎드리는 몸(`src/game/bot.ts`)으로 나뉜다. 머리는 1~3초를 쓰므로 Web Worker에서 돈다. 실력은 `brain.ts`의 `SKILL`에서 떠올리는 샷의 수와 손의 오차로 조정하고 `measure:ai`로 확인한다. 몸은 온라인 상대와 같은 자세 값을 만들어 같은 아바타로 보인다.
-- 예상 경로는 `src/game/forecast.ts`가 실제 샷과 같은 `simulate`로 구한다. 한 번에 10ms쯤(휴대폰은 더) 걸리므로 `forecast.worker.ts`에서 돌고, `forecaster.ts`가 계산 중에 온 요청은 마지막 것만 남기고 늦게 온 답을 버린다. 세기는 치기 전에 알 수 없어 내가 마지막으로 친 세기를 쓴다. 삑사리와 난입은 반영하지 않는다. **온라인에서는 보여 주지 않는다.** AI 경기(`this.bot`)일 때만 계산하고, 온라인 화면에는 버튼과 키 안내도 없다.
+- 예상 경로는 `src/game/forecast.ts`가 실제 샷과 같은 `simulate`로 구한다. 한 번에 10ms쯤(휴대폰은 더) 걸리므로 `forecast.worker.ts`에서 돌고, `forecaster.ts`가 계산 중에 온 요청은 마지막 것만 남기고 늦게 온 답을 버린다. 세기는 치기 전에 알 수 없어 내가 마지막으로 친 세기를 쓴다. 삑사리와 난입은 반영하지 않는다. 길이 처음 자리로 돌아오면 아직 거기 놓인 내 공에 부딪히는 것처럼 보이므로 그 둘레(`CLEAR`)에는 점을 두지 않는다. **온라인에서는 보여 주지 않는다.** 온라인 화면에는 버튼과 키 안내도 없다.
+- 혼자 치기는 방식이 아니라 AI 대전의 상대를 없음(`settings.solo`)으로 고른 것이다. 경기(`match`)도 AI도 없이 친다(`game.ts`의 `alone`). 되돌리기는 마지막 한 번만 된다.
+- 위에서 내려다보는 카메라는 `src/game/overhead.ts`가 점수와 버튼 사이의 빈 곳(`frameOf`)에 테이블이 들어오게 놓는다. 화면의 버튼을 옮기면 이 값도 고친다. 등과 천장은 카메라의 가까운 쪽 경계(`near`)로 잘라 내므로 장소마다 따로 숨길 것이 없다. 상대에게 보내는 자세와 소리는 원래 눈의 자리를 그대로 쓴다.
 - 당점은 손가락 밑에 가리지 않게, 민 만큼만 옮기고 누르는 동안 위쪽에 크게 보여 준다(`src/ui/SpinPad.tsx`). 세밀한 정도는 `GAIN`으로 고친다.
 - 장소는 `src/game/venue.ts`에 있다. 기본 당구장은 코드로 그리고, 나머지는 Blender에서 빛까지 계산해 그림에 구운 모델이다. 조명 계산이 없어 기본 당구장보다 가볍다. **방의 크기, 의자, 냉장고, 점수판, 구경꾼의 자리는 `player.ts`, `crowd.ts`, `board.ts`의 값과 같아야 한다.** 온라인에서도 저마다 다르게 고르며 서버는 모른다.
 - 장소의 모델은 `scripts/venues/`의 Python으로 만든다. `blender -b --factory-startup --python-exit-code 1 --python scripts/venues/hanok.py -- <결과 폴더> [draft]`로 굽고, 나온 GLB를 `public/models/venues/`에 넣는다. `draft`는 1분쯤, 최종 화질은 5분쯤 걸린다. 한옥의 현판에는 나눔명조 글꼴 파일이 필요하다(`hanok.py`의 설명). 새 장소는 `kit.py`를 써서 만들고, `venue.ts`의 `VENUES`, `VENUE_NAMES`, `AIR`에 넣는다. 사람과 테이블은 구운 빛을 받지 않으므로 `AIR`에서 분위기를 맞춘다. 고친 뒤에는 `check:venues`로 눈으로 보고 양을 잰다.
 - 구경꾼 난입의 확률은 `shared/intruder.ts`, 바람의 세기는 `shared/physics/gust.ts`에 있다. 바람으로 바뀐 결과를 그대로 판정하고, 온라인에서는 서버가 정한다. 순위를 매기는 경기에서는 난입하지 않는다.
-- 상대가 파울, 미스큐를 하거나 아무 공도 못 맞히면 5초 안에 `T`로 세러머니를 할 수 있다. 동작은 `src/game/dance.ts`에 있으며 모두 새로 만들었다(하카도 분위기만 빌렸다). 누른 사람의 브라우저가 무작위로 고른 종류를 서버가 모두에게 알린다. 종류를 더하려면 `shared/protocol.ts`의 `DANCES`에 이름을, `dance.ts`의 `ROUTINES`에 동작과 소리를 넣고 `VERSION`을 올린다. 길이는 모두 `TAUNT.time`이다. 춤추는 동안 다른 사람의 카메라도 그 사람을 비춘다. 엎드려 있거나 공이 구르거나 다른 동작을 하는 중이면 비추지 않고, 걸으면 자기 시점으로 돌아온다(`game.ts`의 `watching`). 고친 뒤에는 `node scripts/check-pose.ts <폴더> 이름 dances`로 본다(`chalk`는 초크칠하는 내 손).
+- 상대가 파울, 미스큐를 하거나 아무 공도 못 맞히면 5초 안에 `T`로 세러머니를 할 수 있다. 동작은 `src/game/dance.ts`에 있으며 모두 새로 만들었다(하카도 분위기만 빌렸다). 누른 사람의 브라우저가 무작위로 고른 종류를 서버가 모두에게 알린다. 종류를 더하려면 `shared/protocol.ts`의 `DANCES`에 이름을, `dance.ts`의 `ROUTINES`에 동작과 소리를 넣고 `VERSION`을 올린다. 길이는 모두 `TAUNT.time`이다. 추는 사람은 걷고 뛸 수 있고 카메라가 따라간다(`followStage`). 다른 사람은 끝날 때까지 그 사람을 보며 움직이거나 칠 수 없다(`game.ts`의 `watching`). 서버가 같은 길이만큼 제한 시간을 늘린다. 공이 구르거나, 마시고 초크칠하던 것을 마저 하는 동안은 비추지 않는다. 고친 뒤에는 `node scripts/check-pose.ts <폴더> 이름 dances`로 본다(`chalk`는 초크칠하는 내 손).
 - 구경꾼의 동작은 `src/game/antics.ts`에 있다. 경기를 지켜보는 동작(`WATCHING`), 공이 멈췄을 때의 딴짓(`IDLING`), 일마다의 반응(`REACTIONS`)으로 나뉘고, 언제 무엇을 할지는 `crowd.ts`가 사람마다 따로 고른다. 팔을 든 채 멈춰 있지 않은지 `test/antics.test.ts`가 확인한다. 온라인에서도 화면마다 다르며 서버는 관여하지 않는다. 고친 뒤에는 `node scripts/check-pose.ts <폴더> 이름 crowd`로 본다.
 - 쿠션을 세 번 이상 돈 득점은 `src/game/feat.ts`가 치는 순간 계산한 결과에서 찾아, 두 번째 공에 닿는 때에 맞춰 알린다. 점수는 그대로 공이 멈춘 뒤(온라인은 서버의 판정으로) 오른다.
 - 벽의 점수판은 `src/game/board.ts`가 캔버스에 그리고, 경기 상태가 바뀔 때만 다시 그린다. 모양은 `check-pose.ts <폴더> 이름 board`로 본다.

@@ -1,5 +1,6 @@
 // 온라인 대결에서 채팅, 맥주, 하카, 삑사리, 난입이 두 화면에서 같은지 Chrome과 Edge로 확인한다. DB는 임시다.
 // 사용: node scripts/check-party.ts [스크린샷 폴더]
+import { SETUPS } from '../shared/setups.ts';
 import { startApp } from '../server/app.ts';
 import { until, withBrowser } from './browser.ts';
 import { checklist, user, wait } from './user.ts';
@@ -64,16 +65,34 @@ await withBrowser('chrome', '1280,900', host => withBrowser('edge', '1280,900', 
   await b.sees('T 세러머니');
   await b.hold('KeyT');
   await a.sees('영희 님이 도발합니다');
-  await wait(2700);
+  // 추는 사람은 걷고 뛸 수 있고, 나머지는 끝날 때까지 움직이거나 엎드릴 수 없다
+  const WATCH = '세러머니가 끝나면';
+  for (const page of [host, guest]) await page.run(`{ const send = WebSocket.prototype.send; WebSocket.prototype.send = function (d) { const m = JSON.parse(d); if (m.type === 'pose') { window.pose = m.pose; window.top0 = Math.max(window.top0 ?? 0, m.pose.up); } return send.call(this, d); }; }`);
+  const spot = async (p: typeof host) => { await until(() => p.run('!!window.pose')); await wait(1100); return p.run('[pose.fx, pose.fy]') as Promise<[number, number]>; };
+  const [still, danced] = await Promise.all([spot(host), spot(guest)]);
+  await Promise.all([b.hold('KeyA', 700), a.hold('KeyW', 700)]);
+  await b.hold('Space'); await a.hold('KeyE'); await a.hold('Space');
+  await wait(450);
   await Promise.all([a.capture('rival-haka'), b.capture('my-haka')]);
   expect((await b.text()).includes('세러머니 중'), '상대가 하는 세러머니가 보인다');
-  expect((await a.text()).includes('움직이면 내 시점으로'), '실수한 사람의 화면도 춤추는 사람을 비춘다');
-  await a.hold('KeyW', 120); await wait(600);
-  expect(!(await a.text()).includes('움직이면 내 시점으로'), '움직이면 내 시점으로 돌아온다');
+  const moved = (from: [number, number], to: [number, number]) => Math.hypot(to[0] - from[0], to[1] - from[1]), [stay, went] = await Promise.all([host, guest].map(p => p.run('[pose.fx, pose.fy]')));
+  expect(moved(danced, went) > 0.5 && await guest.run('top0 > 0.2 && pose.act !== null'), `추면서 걷고 뛴다: ${moved(danced, went).toFixed(2)}m`);
+  expect((await a.text()).includes(WATCH) && !(await a.text()).includes('일어나기') && moved(still, stay) < 0.01 && await host.run('top0 === 0'), '보는 사람은 끝날 때까지 움직이지 못하고 춤추는 사람을 본다');
+  await b.hold('KeyD', 700);
+  await until(async () => !(await a.text()).includes(WATCH), 6);
+  const back = await host.run('[pose.fx, pose.fy]');
+  await a.hold('KeyS', 250); await wait(150);
+  expect(moved(back, await host.run('[pose.fx, pose.fy]')) > 0.1, '끝나면 다시 움직인다');
+  await a.hold('KeyW', 250);
   await a.capture('rival-haka-back');
 
   // 초크칠을 거른 방장의 세 번째 샷에서 삑사리를, 이어서 손님에게 난입을 일으킨다
-  await b.hold('KeyW', 2100);
+  // 추면서 걸으면 몸이 가는 쪽을 보므로, 칠 공(노란 공) 옆의 통로로 돌아서서 걷는다
+  await wait(1100);
+  const { fx, fy, yaw } = await guest.run('pose'), beside = { x: SETUPS.three.balls[1].x, y: 1.3 }, left = Math.atan2(beside.y - fy, beside.x - fx) - yaw;
+  // turn은 마우스를 가운데로 옮기는 만큼도 돌므로 쓰지 않는다
+  await guest.run(`document.querySelector('canvas').dispatchEvent(new MouseEvent('mousemove', { bubbles: true, movementX: ${Math.round(-Math.atan2(Math.sin(left), Math.cos(left)) / 0.0022)} }))`);
+  await b.hold('KeyW', 1700);
   await play(b);
   Math.random = () => random() * 0.0005;
   await play(a);

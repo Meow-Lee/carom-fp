@@ -11,16 +11,19 @@ import { SpinPad } from './SpinPad.tsx';
 import { BODY, other, Touch } from './Touch.tsx';
 import { TOUCH } from '../game/touch.ts';
 
-const WATCHING = '움직이면 내 시점으로 돌아갑니다';
+const WATCHING = '세러머니가 끝나면 내 시점으로 돌아갑니다';
 /** 쿠션을 많이 돌수록 큰 글자로 알린다 */
 const grade = (cushions: number) => Math.min(3, cushions - 2);
 
 /** 예상 경로는 세기에 따라 달라지므로 기준을 알려 준다 */
 const paceHint = (pace: number) => `예상 경로: ${pace.toFixed(1)} m/s로 칠 때`;
 
+/** 혼자 칠 때만 되돌릴 수 있다 */
+const undoHint = (v: View) => v.canUndo ? '  ·  Z 되돌리기  ·  R 처음 배치' : '';
+
 /** 버튼이 보이므로 키 이름 없이 알려 준다. */
 function touchHint(v: View, n: NetView): string {
-  if (isDance(v.act)) return '세러머니 중';
+  if (isDance(v.act)) return '세러머니 중. 추면서 걷고 뛸 수 있습니다';
   if (v.watching) return WATCHING;
   if (v.board) return '';
   if (v.act === 'beer') return '마시는 중';
@@ -37,13 +40,13 @@ function touchHint(v: View, n: NetView): string {
   if (v.match && v.match.turn !== v.you) return v.online ? `${v.match.players[v.match.turn].name} 님이 칠 차례입니다` : 'AI가 칠 차례입니다';
   if (v.going) return '';
   if (v.mode === 'walk') return `${v.match?.ball === 1 ? '노란 공' : '흰 공'}을 칠 차례입니다`;
-  return `${v.stroke ? '위로 밀면 칩니다. 떼면 그만둡니다' : '화면을 밀어 겨냥하고, 오른쪽에서 당겼다가 밀어 치세요'}${v.pace === null ? '' : `\n${paceHint(v.pace)}`}`;
+  return `${v.stroke ? '위로 밀면 칩니다. 떼면 그만둡니다' : v.above ? '테이블을 누르거나 밀어서 겨냥하세요' : '화면을 밀어 겨냥하고, 오른쪽에서 당겼다가 밀어 치세요'}${v.pace === null ? '' : `\n${paceHint(v.pace)}`}`;
 }
 
 function hint(v: View, n: NetView): string {
-  if (isDance(v.act)) return '세러머니 중  ·  움직이면 그만둡니다';
+  if (isDance(v.act)) return '세러머니 중  ·  WASD 걷기  ·  Space 점프';
   if (v.watching) return WATCHING;
-  if (v.board) return `Tab이나 ${WATCHING}`;
+  if (v.board) return 'Tab이나 움직이면 내 시점으로 돌아갑니다';
   if (v.canTaunt) return `T 세러머니  ·  ${hintFor(v, n)}`;
   return hintFor(v, n);
 }
@@ -68,11 +71,11 @@ function hintFor(v: View, n: NetView): string {
   if (v.moving) return '공이 멈추면 다음 샷을 칠 수 있습니다  ·  Q 초크칠';
   if (v.mode === 'walk') {
     const ball = v.match?.ball === 1 ? '노란 공' : '흰 공';
-    return `${v.near ? 'E 엎드리기' : `${ball} 가까이 걸어가세요`}  ·  Q 초크칠  ·  Tab 점수판`;
+    return `${v.near ? 'E 엎드리기' : `${ball} 가까이 걸어가세요`}  ·  Q 초크칠  ·  Tab 점수판  ·  ${v.above ? '2 내 시점으로' : '2 위에서 보기'}${undoHint(v)}`;
   }
   if (v.stroke === 'practice') return '연습 스트로크';
   if (v.stroke) return '당겼다가 앞으로 밀어 치세요';
-  return `왼쪽 버튼을 누른 채 당겼다 밀기  ·  WASD 당점${v.opening ? '  ·  B 다른 빨간 공 겨냥' : ''}  ·  X ${other(v)}${v.nextBody ? `  ·  V ${BODY[v.nextBody]}` : ''}  ·  E 일어나기${v.online ? '' : v.pace === null ? '\nG 예상 경로 보기' : `\n${paceHint(v.pace)}  ·  G 감추기`}`;
+  return `왼쪽 버튼을 누른 채 당겼다 밀기  ·  WASD 당점${v.opening ? '  ·  B 다른 빨간 공 겨냥' : ''}  ·  X ${other(v)}${v.nextBody ? `  ·  V ${BODY[v.nextBody]}` : ''}  ·  E 일어나기\n${v.above ? '2 내 시점으로' : 'Space 누른 채 둘러보기  ·  2 위에서 보기'}${v.online ? '' : v.pace === null ? '  ·  G 예상 경로 보기' : `  ·  ${paceHint(v.pace)}  ·  G 감추기`}${undoHint(v)}`;
 }
 
 export function Hud({ view, net, game }: { view: View; net: Net; game: Game }) {
@@ -83,7 +86,7 @@ export function Hud({ view, net, game }: { view: View; net: Net; game: Game }) {
   return (
     <div className="hud">
       {TOUCH && <Touch game={game} view={view} n={n} />}
-      {view.mode === 'walk' && !over && !TOUCH && !view.board && <i className="dot" />}
+      {view.mode === 'walk' && !over && !TOUCH && !view.board && !view.above && !view.watching && !isDance(view.act) && <i className="dot" />}
       {match && !over && !view.board && <Scoreboard match={match} />}
       {over && !isDance(view.act) && <Result match={match} ending={view.online ? n.room?.ending : null}>{view.online && n.room && <Standing room={n.room} />}</Result>}
       {!over && view.online && (n.status !== 'open' || missing || n.maintenance) && (
@@ -102,13 +105,15 @@ export function Hud({ view, net, game }: { view: View; net: Net; game: Game }) {
       {view.online && <Feed net={net} n={n} typing={view.typing} done={() => game.setTyping(false)} />}
       {view.stats && <p className="stats">{view.stats}</p>}
       <div className="corner">
-        {speed !== null && !view.board && (
-          <div className="speed">
-            <span>{view.stroke ? '큐 속도' : '방금 샷'} {speed.toFixed(1)} m/s</span>
-            <meter min={0} max={CUE.maxSpeed} value={speed} />
-          </div>
-        )}
-        {!over && view.drunk > 0 && <span>취기 {view.drunk}초</span>}
+        <div className="info">
+          {speed !== null && !view.board && (
+            <div className="speed">
+              <span>{view.stroke ? '큐 속도' : '방금 샷'} {speed.toFixed(1)} m/s</span>
+              <meter min={0} max={CUE.maxSpeed} value={speed} />
+            </div>
+          )}
+          {!over && view.drunk > 0 && <span className="drunk">취기 {view.drunk}초</span>}
+        </div>
         {view.mode === 'stance' && <SpinPad side={view.side} top={view.top} lift={view.lift} game={TOUCH ? game : undefined} />}
       </div>
     </div>

@@ -17,7 +17,7 @@ const app = live ? { url: live, close: async () => {} } : await startApp({ port:
 
 /** 버튼과 글이 화면 밖으로 나가거나 서로 겹치는 것을 찾는다. */
 const overlaps = (page: Page) => page.run(`{
-  const boxes = [...document.querySelectorAll('.hud :is(button, .cue, .stick, .spin, .score, .clock, .call, .hint, .speed, .corner > span)')].filter(e => e.checkVisibility({ visibilityProperty: true }) && (e.innerText?.trim() !== '' || e.ariaLabel)).map(e => [e.className || e.textContent || e.ariaLabel, e.getBoundingClientRect()]);
+  const boxes = [...document.querySelectorAll('.hud :is(button, .cue, .stick, .gaze, .spin, .score, .clock, .call, .hint, .speed, .drunk)')].filter(e => e.checkVisibility({ visibilityProperty: true }) && (e.innerText?.trim() !== '' || e.ariaLabel)).map(e => [e.className || e.textContent || e.ariaLabel, e.getBoundingClientRect()]);
   const out = boxes.filter(([, r]) => r.left < 0 || r.top < 0 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1).map(([n]) => n + ' 밖');
   for (const [i, [a, p]] of boxes.entries()) for (const [b, q] of boxes.slice(i + 1)) if (Math.min(p.right, q.right) - Math.max(p.left, q.left) > 2 && Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) > 2) out.push(a + ' × ' + b);
   out.join(', ')

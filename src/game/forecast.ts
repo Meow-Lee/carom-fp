@@ -11,6 +11,8 @@ export interface Aim { kind: GameKind; balls: readonly Point[]; cue: BallIndex; 
 /** 길을 따라 고르게 놓은 점과, 쿠션이나 공에 닿는 자리 */
 export interface Forecast { dots: Point[]; marks: Point[] }
 
+/** 처음 놓인 공에서 이만큼(공 반지름의 배수) 안에는 점을 두지 않는다 */
+const CLEAR = 1.6;
 /** 점 사이의 간격(m)과 가장 많은 수. 길이 길면 간격을 넓힌다 */
 const GAP = 0.036;
 export const MAX_DOTS = 360, MAX_MARKS = 40;
@@ -38,5 +40,7 @@ export function forecast({ kind, balls, cue, shot }: Aim): Forecast {
     for (; left <= d; left += gap) dots.push({ x: a.x + (b.x - a.x) * left / d, y: a.y + (b.y - a.y) * left / d });
     left -= d;
   }
-  return { dots: dots.slice(0, MAX_DOTS), marks: mine.slice(0, MAX_MARKS).map(e => at(e.t)) };
+  // 돌아온 길이 처음 자리를 지날 때도 있다. 공은 아직 그 자리에 보이므로, 길이 내 공에 부딪히는 것처럼 보이지 않게 비운다
+  const from = balls[cue], clear = CLEAR * SETUPS[kind].table.radius;
+  return { dots: dots.slice(0, MAX_DOTS).filter(p => Math.hypot(p.x - from.x, p.y - from.y) > clear), marks: mine.slice(0, MAX_MARKS).map(e => at(e.t)) };
 }

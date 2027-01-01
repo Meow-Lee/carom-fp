@@ -24,6 +24,7 @@
     "check:ai": "vite build && node --disable-warning=ExperimentalWarning scripts/check-ai.ts",
     "measure:ai": "node scripts/measure-ai.ts",
     "check:touch": "node --disable-warning=ExperimentalWarning scripts/check-touch.ts",
+    "check:view": "node --disable-warning=ExperimentalWarning scripts/check-view.ts",
     "check:feat": "node --disable-warning=ExperimentalWarning scripts/check-feat.ts",
     "check:venues": "node --disable-warning=ExperimentalWarning scripts/check-venues.ts",
     "check:party": "node --disable-warning=ExperimentalWarning scripts/check-party.ts",

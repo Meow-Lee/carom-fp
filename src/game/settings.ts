@@ -16,6 +16,8 @@ export interface Settings {
   left: boolean;
   /** 종목별 목표: 성공 횟수. 4구 화면에는 10을 곱해 보여 준다. */
   target: Record<GameKind, number>;
+  /** AI 대전에서 상대 없이 혼자 친다 */
+  solo: boolean;
   /** AI 상대의 실력 */
   level: Level;
   /** 온라인 방을 만들 때의 인원. 네 명이면 두 팀으로 나눌 수 있다 */
@@ -30,7 +32,7 @@ export interface Settings {
   volume: number;
   /** 당구를 치는 장소. 보이는 모습만 다르다 */
   venue: Venue;
-  /** AI 대전에서 내 공의 예상 경로를 본다 */
+  /** AI 대전과 혼자 치기에서 내 공의 예상 경로를 본다 */
   guide: boolean;
   /** 휴대폰에서 시작할 때 전체 화면으로 바꾼다 */
   full: boolean;
@@ -49,11 +51,12 @@ export function loadSettings(): Settings {
   // 예전에는 한 PC에서 번갈아 치는 사람마다 따로 저장했다
   const { height = s.height, target = s.target } = s.players?.[0] ?? {};
   return {
-    mode: s.mode === 'online' ? 'online' : 'ai', // 예전에는 혼자 연습도 있었다
+    mode: s.mode === 'online' ? 'online' : 'ai',
     kind: s.kind === 'four' ? 'four' : 'three',
     height: typeof height === 'number' ? clampHeight(height) : HEIGHT.initial,
     left: s.left === true,
     target: { three: clampTarget(num(target?.three, 1, 100, 10)), four: clampTarget(num(target?.four, 1, 100, 10)) },
+    solo: s.solo === true || s.mode === 'practice', // 예전에는 혼자 연습이 따로 있었다
     level: LEVELS.includes(s.level) ? s.level : 'normal',
     size: s.size === 3 || s.size === 4 ? s.size : 2,
     team: s.team === true,

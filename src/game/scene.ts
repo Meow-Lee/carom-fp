@@ -48,11 +48,12 @@ export class Scene {
   private readonly dots = flock(new THREE.CircleGeometry(1, 10), MAX_DOTS, 0.85);
   private readonly rings = flock(new THREE.RingGeometry(0.88, 1, 40), MAX_MARKS, 0.75);
   private forecast: Forecast | null = null;
+  private bold = false;
   private readonly chalk = new ChalkView(buildCue());
   private readonly drink = new DrinkView();
   private readonly bridge = new BridgeView();
   private rivals: Rival[] = [];
-  /** 세러머니를 할 때만 보이는 내 모습 */
+  /** 세러머니를 하거나 위에서 내려다볼 때만 보이는 내 모습 */
   private readonly self = new Avatar();
   readonly crowd = new Crowd();
   private readonly board = new BoardView();
@@ -186,8 +187,8 @@ export class Scene {
     toThree(p.x, p.y, p.z, this.camera.position);
     this.camera.rotation.set(p.pitch, p.yaw - Math.PI / 2, p.roll ?? 0);
     this.camera.updateMatrixWorld();
-    const fov = widen(p.fov, this.camera.aspect);
-    if (this.camera.fov !== fov) { this.camera.fov = fov; this.camera.updateProjectionMatrix(); }
+    const fov = widen(p.fov, this.camera.aspect), near = Math.max(0.02, p.near ?? 0);
+    if (this.camera.fov !== fov || this.camera.near !== near) { this.camera.fov = fov; this.camera.near = near; this.camera.updateProjectionMatrix(); }
   }
 
   /** 겨냥 중인 큐: 공의 당점에서 gap만큼 떨어진 곳에 팁을 둔다. */
@@ -242,7 +243,7 @@ export class Scene {
 
   private rival(seat: number): Rival | undefined { return this.rivals.find(r => r.seat === seat); }
 
-  /** 세러머니를 하는 내 모습. 끝나면 null */
+  /** 세러머니를 하거나 위에서 내려다볼 때의 내 모습. 끝나면 null */
   setSelf(pose: AvatarPose | null, height: number, dt: number): void {
     if (!pose && !this.self.group.visible) return;
     this.self.set(pose, height);
@@ -313,10 +314,11 @@ export class Scene {
     this.renderer.shadowMap.needsUpdate = true;
   }
 
-  /** 내 공의 예상 경로를 점선으로, 닿는 자리를 고리로 그린다. null이면 지운다. */
-  setForecast(f: Forecast | null): void {
-    if (f === this.forecast) return;
+  /** 내 공의 예상 경로를 점선으로, 닿는 자리를 고리로 그린다. null이면 지운다. bold면 멀리서도 보이게 점을 키운다. */
+  setForecast(f: Forecast | null, bold: boolean): void {
+    if (f === this.forecast && bold === this.bold) return;
     this.forecast = f;
+    this.bold = bold;
     this.dots.visible = this.rings.visible = f !== null;
     if (!f) return;
     const m = new THREE.Matrix4(), flat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2), at = new THREE.Vector3(), size = new THREE.Vector3(), color = new THREE.Color();
@@ -332,7 +334,7 @@ export class Scene {
       mesh.instanceMatrix.needsUpdate = true;
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     };
-    lay(this.dots, f.dots, 0.003, k => 0.0085 - 0.003 * k);
+    lay(this.dots, f.dots, 0.003, k => (0.0085 - 0.003 * k) * (bold ? 1.9 : 1));
     lay(this.rings, f.marks, 0.0035, () => this.radius);
   }
 
