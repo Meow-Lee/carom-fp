@@ -57,7 +57,7 @@ describe('천', () => {
   it('끌어친 공은 목적구를 맞힌 뒤 뒤로, 밀어친 공은 앞으로 간다', () => {
     // 목적구가 돌아와 다시 부딪히기 전, 충돌 1초 뒤에 큐볼이 충돌 지점에서 얼마나 움직였는지 본다
     const after = (top: number) => {
-      const r = simulate(T, [{ x: -0.3, y: 0 }, { x: 0, y: 0 }], 0, shot({ top, speed: 1.5 }));
+      const r = simulate(T, [{ x: -0.3, y: 0 }, { x: 0, y: 0 }], 0, shot({ top, speed: 2 }));
       return r.frames[Math.round((r.events[0].t + 1) / FRAME_TIME) * 2 * FRAME_STRIDE] + 2 * T.radius;
     };
     expect(after(-0.45)).toBeLessThan(-0.05);

@@ -32,6 +32,15 @@ export class Playback {
     return events.slice(from, this.next);
   }
 
+  /** 공이 지금 천 위를 가는 속도(m/s). 구르는 소리에 쓴다 */
+  speed(i: number): number {
+    const { frames } = this.result, stride = this.count * FRAME_STRIDE, last = frames.length / stride - 1;
+    const a = Math.floor(this.time / FRAME_TIME);
+    if (this.done || a >= last) return 0;
+    const p = a * stride + i * FRAME_STRIDE, q = p + stride;
+    return Math.hypot(frames[q] - frames[p], frames[q + 1] - frames[p + 1]) / FRAME_TIME;
+  }
+
   ball(i: number): BallView {
     const { frames } = this.result, stride = this.count * FRAME_STRIDE;
     const last = frames.length / stride - 1;

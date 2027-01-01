@@ -55,8 +55,35 @@ export function clothTexture(): THREE.CanvasTexture {
   }), 8, 8);
 }
 
-export function woodTexture(): THREE.CanvasTexture {
-  return paint(1024, 256, c => { c.fillStyle = '#9a7a66'; c.fillRect(0, 0, 1024, 256); grain(c, 0, 0, 1024, 256, 260, dice(11)); });
+/** 천을 짠 결의 법선 그림. 실이 빗금으로 지나가는 능직이고, 실마다 굵기가 조금씩 다르다. */
+export function clothWeave(): THREE.CanvasTexture {
+  const size = 256, roll = dice(5), thick = Array.from({ length: size / 4 }, () => 0.75 + roll() * 0.5), fuzz = Float32Array.from({ length: size * size }, () => roll() * 0.5);
+  const at = (x: number, y: number) => {
+    x = (x + size) % size; y = (y + size) % size;
+    const along = (x + y * 2) % size, thread = Math.floor(along / 4);
+    return Math.sin((along % 4 + 0.5) / 4 * Math.PI) * thick[thread] + fuzz[y * size + x];
+  };
+  const t = repeat(paint(size, size, c => {
+    const image = c.createImageData(size, size);
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+      const dx = (at(x - 1, y) - at(x + 1, y)) * 0.5, dy = (at(x, y + 1) - at(x, y - 1)) * 0.5, long = Math.hypot(dx, dy, 1), i = (y * size + x) * 4;
+      image.data.set([(dx / long + 1) * 127.5, (dy / long + 1) * 127.5, (1 / long + 1) * 127.5, 255], i);
+    }
+    c.putImageData(image, 0, 0);
+  }), 24, 24);
+  t.colorSpace = THREE.NoColorSpace; // 색이 아니라 방향이다
+  return t;
+}
+
+const plank = (base: string) => paint(1024, 256, c => { c.fillStyle = base; c.fillRect(0, 0, 1024, 256); grain(c, 0, 0, 1024, 256, 260, dice(11)); });
+
+export const woodTexture = () => plank('#9a7a66');
+
+/** 나뭇결을 따라 달라지는 거칠기. 색과 같은 결이라 어두운 줄이 더 반들거린다. */
+export function woodGloss(): THREE.CanvasTexture {
+  const t = plank('#7c7c7c');
+  t.colorSpace = THREE.NoColorSpace;
+  return t;
 }
 
 /** 벽 아래쪽의 세로 판자 */
@@ -129,7 +156,7 @@ export function floorTexture(): THREE.CanvasTexture {
 }
 
 /** 바닥에 닿은 물건 밑의 옅은 그늘. 자리는 물리 좌표다. */
-export function shade(w: number, d: number, x: number, y: number, strength: number): THREE.Mesh {
+export function shade(w: number, d: number, x: number, y: number, strength: number): THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial> {
   shadeMap ??= paint(128, 128, c => {
     const spread = c.createRadialGradient(64, 64, 8, 64, 64, 64);
     spread.addColorStop(0, 'rgba(0,0,0,1)'); spread.addColorStop(0.55, 'rgba(0,0,0,.6)'); spread.addColorStop(1, 'rgba(0,0,0,0)');

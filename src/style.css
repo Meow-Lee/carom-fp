@@ -57,6 +57,7 @@ i.yellow { background: #f2c21b; }
 .hud { position: fixed; inset: 0; pointer-events: none; text-shadow: 0 1px 3px #000; }
 .dot { position: absolute; left: 50%; top: 50%; width: 5px; height: 5px; margin: -2.5px; border-radius: 50%; background: #fffc; }
 .hint { position: absolute; left: 0; right: 0; bottom: 32px; margin: 0; text-align: center; font-size: 17px; white-space: pre-wrap; }
+.hint.aside { right: auto; left: 24px; max-width: min(33vw, 460px); text-align: left; font-size: 15px; line-height: 1.7; } /* 엎드렸을 때는 가운데 아래에 큐를 받치는 손이 있다 */
 .corner { position: absolute; right: 24px; bottom: 24px; display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }
 .info { display: contents; }
 .speed { display: flex; flex-direction: column; align-items: flex-end; }
@@ -107,6 +108,7 @@ i.none { display: inline-block; width: 0; }
 @keyframes feat { 0% { opacity: 0; transform: translateY(40px) scale(0.4); } 12% { opacity: 1; transform: translateY(0) scale(1.18); } 20% { transform: scale(1); } 72% { opacity: 1; transform: translateY(-18px); } 100% { opacity: 0; transform: translateY(-70px); } }
 @media (prefers-reduced-motion: reduce) { .feat { animation-name: glow; } @keyframes glow { 0%, 100% { opacity: 0; } 12%, 72% { opacity: 1; } } }
 .feed { position: absolute; left: 24px; bottom: 28px; width: min(360px, 30vw); display: flex; flex-direction: column; gap: 6px; }
+.hud:has(.hint.aside) .feed { bottom: 160px; } /* 엎드렸을 때의 안내 글 위로 */
 .feed p, .talk p { margin: 0; overflow-wrap: anywhere; color: inherit; }
 .feed .line { align-self: flex-start; padding: 4px 10px; border-radius: 6px; background: #101316a0; }
 .feed .fading { animation: fade 1s 8s both; }

@@ -43,6 +43,9 @@ function touchHint(v: View, n: NetView): string {
   return `${v.stroke ? '위로 밀면 칩니다. 떼면 그만둡니다' : v.above ? '테이블을 누르거나 밀어서 겨냥하세요' : '화면을 밀어 겨냥하고, 오른쪽에서 당겼다가 밀어 치세요'}${v.pace === null ? '' : `\n${paceHint(v.pace)}`}`;
 }
 
+/** 줄은 항목 사이에서만 바뀌게 한다 */
+const whole = (text: string) => text.split('\n').map(line => line.split('  ·  ').map(s => s.replaceAll(' ', '\u00a0')).join('  ·  ')).join('\n');
+
 function hint(v: View, n: NetView): string {
   if (isDance(v.act)) return '세러머니 중  ·  WASD 걷기  ·  Space 점프';
   if (v.watching) return WATCHING;
@@ -101,7 +104,7 @@ export function Hud({ view, net, game }: { view: View; net: Net; game: Game }) {
         </div>
       )}
       {view.feat && <p key={view.feat.t} className={`feat g${grade(view.feat.cushions)}`} role="status"><b>{view.feat.cushions}쿠션!</b><span>{praise(view.feat.cushions)}</span></p>}
-      <p className="hint">{TOUCH ? touchHint(view, n) : hint(view, n)}</p>
+      <p className={view.mode === 'stance' && !view.above && !TOUCH ? 'hint aside' : 'hint'}>{TOUCH ? touchHint(view, n) : whole(hint(view, n))}</p>
       {view.online && <Feed net={net} n={n} typing={view.typing} done={() => game.setTyping(false)} />}
       {view.stats && <p className="stats">{view.stats}</p>}
       <div className="corner">

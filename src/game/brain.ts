@@ -22,7 +22,7 @@ export interface Question { kind: GameKind; balls: Point[]; cue: BallIndex; /** 
 /** yaw는 치는 방향, lift는 큐를 세운 각도(라디안) */
 export interface Plan { yaw: number; side: number; top: number; speed: number; lift: number }
 
-const SPEED = { three: [1.6, 5], four: [0.7, 3.5] } as const;
+const SPEED = { three: [2, 6], four: [0.9, 4.3] } as const;
 
 export function choose({ kind, balls, cue, finishing, level }: Question, random: () => number = Math.random): Plan {
   const { table } = SETUPS[kind], { tries, hand, keep, check } = SKILL[level], ball = balls[cue];

@@ -1,5 +1,7 @@
 // scripts/check-venues.ts가 여는 화면: 장소를 여러 자리에서 그려 보고, 그리는 데 드는 양을 잰다.
 import { SETUPS } from '../../shared/setups.ts';
+import { takeStance } from '../game/bridge.ts';
+import { stancePose } from '../game/player.ts';
 import type { Pose } from '../game/player.ts';
 import { Scene } from '../game/scene.ts';
 import type { Venue } from '../game/venue.ts';
@@ -33,6 +35,26 @@ async function open(venue: Venue, w: number, h: number): Promise<Scene> {
 export async function shots(venue: Venue, names: string[], w: number, h: number): Promise<string[]> {
   const s = await open(venue, w, h);
   return names.map(n => { s.setCamera(VIEWS[n]); s.render(); s.setCamera(VIEWS[n]); s.render(); return (s as any).renderer.domElement.toDataURL('image/jpeg', 0.9); });
+}
+
+/** 공과 테이블의 재질을 보는 자리. 공에 찍힌 점이 저마다 다른 쪽을 보게 조금씩 굴려 둔다 */
+const CLOSE: Record<string, Pose> = {
+  ball: { x: -0.42, y: -0.27, z: 0.95, yaw: 0.72, pitch: -0.4, fov: 32 },
+  low: stancePose({ x: -0.16, y: -0.07 }, 0.3, 175, 1, 0.04, -0.06),
+  whole: { x: -2.3, y: -1.75, z: 1.75, yaw: 0.66, pitch: -0.42, fov: 55 },
+};
+const LAID = [{ x: -0.16, y: -0.07 }, { x: 0, y: 0.05 }, { x: -0.1, y: 0.1 }];
+
+export async function table(venue: Venue, names: string[], w: number, h: number): Promise<string[]> {
+  const s = await open(venue, w, h);
+  LAID.forEach((b, i) => s.setBall(i, { ...b, wx: 0.9 + i, wy: 0.5 - i * 0.7, wz: 0.4 * i }, 1));
+  return names.map(n => {
+    const low = n === 'low';
+    if (low) s.aimCue(LAID[0], 0.3, 0.04, 0, 0, 0.02); else s.hideCue();
+    s.setBridge(low ? takeStance(SETUPS.three.table, LAID, 0, 0.3, 0.04, 0, 175, null, true, { left: false, body: 'stand' }) : null, LAID[0], 0.3, 0.04, 0, 1, 1);
+    for (let i = 0; i < 2; i++) { s.setCamera(CLOSE[n]); s.render(); }
+    return (s as any).renderer.domElement.toDataURL('image/jpeg', 0.92);
+  });
 }
 
 /** 몇 초 사이에 화면에서 달라진 점의 비율(%)과 두 장의 그림. 사람은 움직이지 않으므로 장소의 움직임만 잡힌다 */

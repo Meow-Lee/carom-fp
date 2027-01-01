@@ -113,8 +113,11 @@ describe('큐 각도', () => {
 it('재생은 모든 충돌을 한 번씩 알리고 최종 위치에서 끝난다', () => {
   const r = simulate(T, [{ x: -0.7, y: 0 }, { x: 0.3, y: 0.01 }], 0, { dirX: 1, dirY: 0, side: 0.2, top: 0, speed: 3, lift: 0 });
   const p = new Playback(r);
-  let seen = 0;
-  while (!p.done) seen += p.advance(1 / 60).length;
+  let seen = 0, last = p.speed(0);
+  expect(last).toBeGreaterThan(1); // 구르는 소리의 세기가 된다
+  while (!p.done) { seen += p.advance(1 / 60).length; if (p.time > r.duration - 0.2 && !p.done) last = Math.max(p.speed(0), p.speed(1)); }
+  expect(last).toBeLessThan(0.1);
+  expect(p.speed(0) + p.speed(1)).toBe(0);
   expect(seen).toBe(r.events.length);
   for (const [i, b] of r.final.entries()) { expect(p.ball(i).x).toBeCloseTo(b.x, 5); expect(p.ball(i).y).toBeCloseTo(b.y, 5); }
 });

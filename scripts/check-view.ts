@@ -12,6 +12,8 @@ const app = live ? { url: live, close: async () => {} } : await startApp({ port:
 const clean = (page: Page, where: string) => { for (const e of page.errors) console.error(e); expect(page.errors.length === 0, `${where} 오류 없음`); };
 /** 시점을 돌려도 겨냥이 그대로인지는 예상 경로를 묻는 메시지로 안다. 겨냥이 바뀌면 다시 묻는다 */
 const COUNT = `{ window.asked = []; const post = Worker.prototype.postMessage; Worker.prototype.postMessage = function (m, ...r) { if (m?.aim?.shot) window.asked.push(Math.atan2(m.aim.shot.dirY, m.aim.shot.dirX)); return post.call(this, m, ...r); }; }`;
+/** 공이 구르는 소리는 되풀이하는 긴 잡음이다. 켠 것 가운데 아직 나고 있는 것을 센다 */
+const ROLLS = `{ window.rolls = new Set(); window.AudioBufferSourceNode = class extends AudioBufferSourceNode { start(...a) { super.start(...a); if (this.buffer.duration > 1) { rolls.add(this); this.addEventListener('ended', () => rolls.delete(this)); } } }; }`;
 
 const touch = withBrowser('chrome', '1000,800', async page => {
   const p = await phone(page, 375, 667, shots);
@@ -64,12 +66,14 @@ const touch = withBrowser('chrome', '1000,800', async page => {
 
 const desk = withBrowser('edge', '1600,1000', async page => {
   const p = user(page, shots);
-  await page.send('Page.addScriptToEvaluateOnNewDocument', { source: COUNT });
-  const count = (): Promise<number> => page.run('asked.length');
+  await page.send('Page.addScriptToEvaluateOnNewDocument', { source: COUNT + ROLLS });
+  const count = (): Promise<number> => page.run('asked.length'), rolling = (): Promise<number> => page.run('rolls.size');
   await p.open(app.url, { mode: 'practice', kind: 'four', guide: true });
   expect((await p.text()).includes('점수를 세지 않고'), '예전에 혼자 연습을 골랐던 사람은 혼자 치기가 골라져 있다');
   await p.enter();
   await p.hold('KeyW', 700); await p.hold('KeyE'); await p.sees('E 일어나기'); await wait(800);
+  const words = await page.run(`{ const h = document.querySelector('.hint'), r = document.createRange(); r.selectNodeContents(h); r.getBoundingClientRect().right / innerWidth }`);
+  expect(words < 0.37, `엎드리면 안내 글이 큐를 받치는 손을 비켜 왼쪽에 있다: ${words.toFixed(2)}`);
   const before = await count();
   await page.send('Input.dispatchKeyEvent', { type: 'keyDown', code: 'Space', key: ' ' });
   await p.turn(260); await wait(300); await p.capture('view-desk-gaze');
@@ -79,8 +83,14 @@ const desk = withBrowser('edge', '1600,1000', async page => {
   await p.turn(60); await wait(200);
   expect(await count() > before, '놓으면 다시 겨냥한다');
   await p.hold('Digit2'); await p.sees('2 내 시점으로'); await wait(600); await p.capture('view-desk-above');
+  expect(await rolling() === 0, '치기 전에는 구르는 소리가 없다');
   await p.stroke(14); await wait(400); await p.capture('view-desk-rolling');
-  await p.sees('Z 되돌리기', 20);
+  expect(await rolling() === 1, '공이 구르는 동안 구르는 소리가 난다');
+  await page.run('document.exitPointerLock()'); await wait(600);
+  expect(await rolling() === 0, '메뉴를 열면 구르는 소리가 그친다');
+  await page.run(`document.querySelector('canvas').requestPointerLock()`);
+  await p.sees('Z 되돌리기', 20); await wait(600);
+  expect(await rolling() === 0, '공이 멈추면 구르는 소리도 그친다');
   await p.hold('KeyZ'); await until(async () => !(await p.text()).includes('Z 되돌리기'));
   expect(true, 'Z로 되돌린다');
   await p.hold('KeyW', 500); await wait(300); await p.capture('view-desk-walk');

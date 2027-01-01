@@ -25,13 +25,18 @@ import type { Match } from '../../shared/rules/match.ts';
 import { widen } from './shapes.ts';
 import type { BallView } from './playback.ts';
 import { isSoftware } from './quality.ts';
-import { ballTexture, clothTexture, diamondChart, floorTexture, paint, panelTexture, poster, SCONCE, shade, wallTexture, woodTexture } from './textures.ts';
+import { ballTexture, clothTexture, clothWeave, diamondChart, floorTexture, paint, panelTexture, poster, SCONCE, shade, wallTexture, woodGloss, woodTexture } from './textures.ts';
 import type { Quality } from './quality.ts';
 import { breathe, dropVenue, FLOOR_SHADOW, loadVenue } from './venue.ts';
 import type { Venue } from './venue.ts';
 
 const COLORS: Record<BallColor, [string, string]> = { white: ['#f3efe2', '#c3322c'], yellow: ['#f2c21b', '#c3322c'], red: ['#c8201c', '#f3efe2'] };
 const LAMP_HEIGHT = 2.15;
+/** 주위를 비추는 재질이라는 표시. near는 공처럼 천 위에 있어 천까지 비치고, far는 테이블을 뺀 방만 비친다 */
+interface Mirror { from: 'near' | 'far'; strength: number }
+const MIRROR = 'mirror';
+/** 테이블 등의 갓. 주위를 찍을 때는 눈에 보이는 것보다 밝게 해야 공에 등이 또렷이 맺힌다 */
+const GLOW = 'glow', GLARE = 9;
 
 /** 온라인의 다른 플레이어. ball은 엎드리기 시작할 때 치던 공이다 */
 interface Rival { seat: number; look: Look; avatar: Avatar; cue: THREE.Group; label: Label; ball: BallIndex; aiming: boolean }
@@ -65,7 +70,10 @@ export class Scene {
   private venue: Venue = 'club';
   private tableGroup = new THREE.Group();
   private lights: THREE.SpotLight[] = [];
-  private blobs: THREE.Mesh[] = [];
+  private blobs: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>[] = [];
+  /** 테이블 가운데에서 주위를 찍은 것. 장소나 테이블이 바뀌면 다시 찍는다 */
+  private mirrors: Record<Mirror['from'], THREE.WebGLRenderTarget> | null = null;
+  private stale = true;
   private quality: Quality = { scale: 1, shadows: true };
   private balls: THREE.Mesh[] = [];
   private radius = 0.03;
@@ -115,6 +123,7 @@ export class Scene {
     dropVenue(this.room);
     this.scene.add(this.room = next);
     this.shown = id;
+    this.stale = true;
     this.setQuality(this.quality);
   }
 
@@ -126,7 +135,7 @@ export class Scene {
     this.tableGroup.traverse(o => {
       if (o instanceof THREE.Mesh) {
         o.geometry.dispose();
-        for (const m of [o.material].flat()) { m.map?.dispose(); m.dispose(); }
+        for (const m of [o.material].flat()) { for (const k of ['map', 'normalMap', 'roughnessMap']) m[k]?.dispose(); m.dispose(); }
       }
       if (o instanceof THREE.SpotLight) o.dispose();
     });
@@ -138,27 +147,62 @@ export class Scene {
     this.balls = setup.colors.map(color => {
       const mesh = new THREE.Mesh(
         new THREE.SphereGeometry(this.radius, 48, 32),
-        new THREE.MeshPhysicalMaterial({ map: ballTexture(...COLORS[color]), roughness: 0.18, clearcoat: 1, clearcoatRoughness: 0.05 }),
+        glossy('near', 0.75, { map: ballTexture(...COLORS[color]), roughness: 0.22, clearcoat: 1, clearcoatRoughness: 0.03 }),
       );
       mesh.castShadow = true;
-      const blob = new THREE.Mesh(new THREE.CircleGeometry(this.radius * 1.15, 24), new THREE.MeshBasicMaterial({ color: '#000000', transparent: true, opacity: 0.35, depthWrite: false }));
-      blob.rotation.x = -Math.PI / 2;
+      const blob = shade(this.radius * 2.7, this.radius * 2.7, 0, 0, 1);
       this.blobs.push(blob);
       this.tableGroup.add(mesh, blob);
       return mesh;
     });
     this.scene.add(this.tableGroup);
+    this.stale = true;
     this.setQuality(this.quality);
   }
 
-  /** 해상도 배율과 그림자. 그림자를 끄면 공 밑에 단순한 자국만 둔다. */
+  /** 해상도 배율과 그림자. 공이 천에 닿은 자리의 그늘은 늘 두고, 그림자를 끄면 더 짙게 한다. 낮은 화질에서는 천의 결을 뺀다. */
   setQuality(q: Quality): void {
     this.quality = q;
     for (const l of this.lights) l.castShadow = q.shadows;
-    for (const b of this.blobs) b.visible = !q.shadows;
+    for (const b of this.blobs) b.material.opacity = q.shadows ? 0.55 : 0.8;
+    const cloth = this.tableGroup.userData.cloth as { material: THREE.MeshStandardMaterial; weave: THREE.Texture } | undefined;
+    if (cloth && !!cloth.material.normalMap !== q.shadows) { cloth.material.normalMap = q.shadows ? cloth.weave : null; cloth.material.needsUpdate = true; }
     const floor = this.room.getObjectByName(FLOOR_SHADOW);
     if (floor) floor.visible = q.shadows;
     this.renderer.shadowMap.needsUpdate = true;
+  }
+
+  /** 테이블 가운데에서 주위를 찍어 공과 나무와 큐에 비춘다. 움직이는 것(공, 큐, 사람)은 빼고 찍는다. */
+  private reflect(): void {
+    this.stale = false;
+    const moving = [...this.balls, ...this.blobs, this.cue, this.bridge.group, this.dots, this.rings, this.camera, this.self.group, this.crowd.group, ...this.rivals.flatMap(r => [r.avatar.group, r.cue, r.label.sprite])];
+    const body = this.tableGroup.children.filter(o => o instanceof THREE.Mesh && o.position.y < LAMP_HEIGHT);
+    const glow = this.tableGroup.getObjectByName(GLOW) as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>, plain = glow.material.color.clone();
+    const cube = new THREE.WebGLCubeRenderTarget(256, { type: THREE.HalfFloatType }), eye = new THREE.CubeCamera(0.05, 30, cube), maker = new THREE.PMREMGenerator(this.renderer);
+    eye.position.set(0, TABLE_HEIGHT + 0.12, 0);
+    const take = (without: THREE.Object3D[]) => {
+      const seen = without.filter(o => o.visible);
+      for (const o of seen) o.visible = false;
+      eye.update(this.renderer, this.scene);
+      for (const o of seen) o.visible = true;
+      return maker.fromCubemap(cube.texture);
+    };
+    glow.material.color.multiplyScalar(GLARE);
+    const old = this.mirrors;
+    this.mirrors = { near: take(moving), far: take([...moving, ...body]) };
+    glow.material.color.copy(plain);
+    this.polish(this.scene);
+    old?.near.dispose(); old?.far.dispose(); cube.dispose(); maker.dispose();
+    this.renderer.shadowMap.needsUpdate = true; // 방금은 공과 사람 없이 그렸다
+  }
+
+  /** 비치는 재질에 찍어 둔 주위를 입힌다. */
+  private polish(root: THREE.Object3D): void {
+    const { mirrors } = this;
+    if (mirrors) root.traverse(o => {
+      const m = o instanceof THREE.Mesh ? o.material.userData?.[MIRROR] as Mirror | undefined : undefined;
+      if (m) { const { material } = o as THREE.Mesh<THREE.BufferGeometry, THREE.MeshPhysicalMaterial>; material.envMap = mirrors[m.from].texture; material.envMapIntensity = m.strength; }
+    });
   }
 
   setChalk(progress: number | null, left: boolean): void { this.chalk.update(progress, left); }
@@ -236,6 +280,7 @@ export class Scene {
       r.cue.visible = false;
       r.label.setName(name);
       this.scene.add(r.avatar.group, r.cue, r.label.sprite);
+      this.polish(r.cue);
       return r;
     });
     this.renderer.shadowMap.needsUpdate = true;
@@ -369,12 +414,13 @@ export class Scene {
     }
     this.raise();
     breathe(this.room, h);
+    if (this.stale) this.reflect();
     this.renderer.render(this.scene, this.camera);
   }
 
-  /** 세로 화면에서 엎드리면 아래쪽 버튼에 큐볼이 가리지 않게 그림을 통째로 올린다. 시점을 바꾸지 않으므로 겨냥은 그대로다. */
+  /** 엎드리면 큐를 받치는 손이 화면 아래로 잘리지 않게 그림을 통째로 올린다. 세로 화면에서는 아래쪽 버튼에 큐볼도 가리지 않게 더 올린다. 시점을 바꾸지 않으므로 겨냥은 그대로다. */
   private raise(): void {
-    const now = performance.now(), goal = this.camera.aspect < 1 && this.aiming !== null ? 0.17 : 0;
+    const now = performance.now(), goal = this.aiming === null ? 0 : this.camera.aspect < 1 ? 0.17 : 0.11;
     this.raised += (goal - this.raised) * (1 - Math.exp(-(now - this.raisedAt) / 110));
     this.raisedAt = now;
     if (Math.abs(goal - this.raised) < 0.002) this.raised = goal;
@@ -387,7 +433,7 @@ export class Scene {
     return { canvas, w: Math.max(1, Math.round(canvas.clientWidth * ratio)), h: Math.max(1, Math.round(canvas.clientHeight * ratio)) };
   }
 
-  dispose(): void { this.setRivals([]); this.renderer.dispose(); }
+  dispose(): void { this.setRivals([]); this.mirrors?.near.dispose(); this.mirrors?.far.dispose(); this.renderer.dispose(); }
 }
 
 /** 같은 모양을 여러 개 한 번에 그린다. 자리는 나중에 정한다. */
@@ -415,10 +461,18 @@ function box(w: number, h: number, d: number, material: THREE.Material, x: numbe
   return mesh;
 }
 
+/** 찍어 둔 주위가 비치는 재질 */
+function glossy(from: Mirror['from'], strength: number, look: THREE.MeshPhysicalMaterialParameters): THREE.MeshPhysicalMaterial {
+  const m = new THREE.MeshPhysicalMaterial(look);
+  m.userData[MIRROR] = { from, strength } satisfies Mirror;
+  return m;
+}
+
 function buildTable(table: Table): THREE.Group {
-  const g = new THREE.Group();
-  const cloth = new THREE.MeshLambertMaterial({ color: '#15598f', map: clothTexture() });
-  const wood = new THREE.MeshStandardMaterial({ color: '#8a5a3c', map: woodTexture(), roughness: 0.32 });
+  const g = new THREE.Group(), weave = clothWeave();
+  const cloth = glossy('near', 0.32, { color: '#15598f', map: clothTexture(), roughness: 0.9, specularIntensity: 0.12, normalMap: weave, normalScale: new THREE.Vector2(0.9, 0.9) }); // 천은 빛나지 않아야 공이 돋보인다
+  g.userData.cloth = { material: cloth, weave };
+  const wood = glossy('far', 0.6, { color: '#8a5a3c', map: woodTexture(), roughness: 1, roughnessMap: woodGloss(), specularIntensity: 0.6, clearcoat: 0.55, clearcoatRoughness: 0.14 });
   const L = table.length, W = table.width, H = TABLE_HEIGHT;
   const outerL = L + 2 * TABLE_EDGE, outerW = W + 2 * TABLE_EDGE, frame = TABLE_EDGE - CUSHION_WIDTH;
 
@@ -465,6 +519,7 @@ function buildTable(table: Table): THREE.Group {
     g.add(cord);
   }
   const glow = new THREE.Mesh(new THREE.PlaneGeometry(L * 0.76, 0.34), new THREE.MeshBasicMaterial({ color: '#fff6df' }));
+  glow.name = GLOW;
   glow.rotation.x = Math.PI / 2;
   glow.position.y = LAMP_HEIGHT;
   g.add(glow);
@@ -605,17 +660,17 @@ function buildCue(): THREE.Group {
   const g = new THREE.Group();
   // y = 0이 팁, +y가 손잡이 쪽
   const radius = (y: number) => TIP_RADIUS + (BUTT_RADIUS - TIP_RADIUS) * y / CUE_LENGTH;
-  const part = (from: number, to: number, color: string, roughness: number) => {
-    const m = new THREE.Mesh(new THREE.CylinderGeometry(radius(to), radius(from), to - from, 24), new THREE.MeshStandardMaterial({ color, roughness }));
+  const part = (from: number, to: number, color: string, roughness: number, varnish = 0) => {
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(radius(to), radius(from), to - from, 24), varnish ? glossy('far', 0.4, { color, roughness, specularIntensity: 0.4, clearcoat: varnish, clearcoatRoughness: 0.08 }) : new THREE.MeshStandardMaterial({ color, roughness }));
     m.position.y = (from + to) / 2;
     m.castShadow = true;
     g.add(m);
   };
   part(0, 0.008, '#2f6fb3', 0.9);
   part(0.008, 0.025, '#f2eee2', 0.4);
-  part(0.025, 0.7, '#d9b27a', 0.4);
+  part(0.025, 0.7, '#d9b27a', 0.45, 0.35);
   part(0.7, 0.72, '#c9a227', 0.25);
-  part(0.72, 1.38, '#3a1710', 0.3);
+  part(0.72, 1.38, '#3a1710', 0.35, 1);
   part(1.38, CUE_LENGTH, '#111111', 0.8);
   return g;
 }

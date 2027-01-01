@@ -52,7 +52,12 @@ import { Awake, filled, fillScreen, TOUCH } from './touch.ts';
 const REACH = 1.7;
 const TIP_LIMIT = CUE.maxOffset - 0.02;
 /** 취했을 때 흐려지는 정도. 움직임을 줄이도록 설정한 PC에서는 약하게 한다. */
-const BLUR = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0.3 : 1;
+const CALM = matchMedia('(prefers-reduced-motion: reduce)').matches;
+/** 일어나면서 이만큼 남으면 큐가 눈 뒤로 다 빠진다 */
+const RISEN = 0.35;
+const BLUR = CALM ? 0.3 : 1;
+/** 칠 때 몸이 큐를 따라 밀리는 시간(초)과 가장 세게 칠 때의 거리(m) */
+const JOLT = { time: 0.12, far: CALM ? 0 : 0.007 };
 /** 상대에게 내 자세를 보내는 간격(ms) */
 const POSE_EVERY = 66;
 /** 버튼을 눌러 저절로 걸어갈 때의 속도(m/s) */
@@ -277,6 +282,10 @@ export class Game {
   private stroke = new Stroke();
   /** 친 뒤 큐가 따라 나가는 동안 남은 시간 */
   private follow = 0;
+  /** 엎드려 있던 마지막 순간에 공에서 팁까지의 거리. 일어날 때 큐를 여기서부터 거둔다 */
+  private tipAt = 0;
+  /** 내가 막 친 충격. left는 남은 시간(초), power는 0~1 */
+  private jolt = { left: 0, power: 0 };
   private lastSpeed: number | null = null;
   /** 내가 마지막으로 친 세기. 예상 경로의 기준이다 */
   private pace: number = PACE.first;
@@ -937,6 +946,18 @@ export class Game {
     this.pace = Math.max(PACE.least, speed);
     this.strike(shot);
     this.follow = 0.45;
+    this.jolt = { left: JOLT.time, power: Math.min(1, speed / CUE.maxSpeed) };
+    // 지원하는 휴대폰에서는 손에도 전한다(아이폰의 브라우저에는 없다)
+    if (TOUCH) navigator.vibrate?.(Math.round(8 + 22 * this.jolt.power));
+  }
+
+  /** 큐가 나가는 쪽으로 화면을 몇 mm 밀었다가 되돌린다. 겨냥과 상대에게 보내는 자세는 그대로다. */
+  private shake(view: Pose, dt: number): Pose {
+    const { jolt } = this;
+    if (jolt.left <= 0) return view;
+    const push = Math.sin(Math.PI * (jolt.left / JOLT.time) ** 2) * jolt.power;
+    jolt.left -= dt;
+    return { ...view, x: view.x + Math.cos(this.aim) * JOLT.far * push, y: view.y + Math.sin(this.aim) * JOLT.far * push, z: view.z - JOLT.far * 0.4 * push };
   }
 
   /** 지금 차례인 사람이 친다. */
@@ -1176,17 +1197,20 @@ export class Game {
     const pose = this.pose(), view = this.readBoard(dt, this.playDance(dt, pose, this.seeFrom(dt, pose)));
     // 온라인에서는 다른 탭에 다녀온 시간만큼 건너뛰어 상대와 맞춘다
     if (this.playback) this.play(this.online ? gap / 1000 : dt, pose);
-    this.scene.setCamera(view);
+    this.rumble(pose);
+    this.scene.setCamera(this.shake(view, dt));
     const tip = this.follow > 0 ? -0.12 * Math.min(1, (0.45 - this.follow) / 0.08) : this.stroke.gap;
     this.scene.setAiming(this.mode === 'stance' && !this.above ? Math.hypot(pose.x - this.stancePoint.x, pose.y - this.stancePoint.y) : null);
     // 메뉴를 연 동안 AI는 멈춰 기다린다
     if (this.bot && this.playing) this.scene.setRival(this.bot.seat, this.bot.update(dt, this.situation()), this.cue);
     if (this.online || this.bot) this.scene.updateRivals(dt, this.playback ? this.from : this.balls);
     if (this.online) this.sendPose(now, pose, tip);
-    if (this.mode === 'stance') {
-      this.scene.aimCue(this.stancePoint, this.aim, this.lift, this.side, this.top, tip);
-    } else this.scene.hideCue();
-    this.scene.setBridge(this.mode === 'stance' ? this.stand : null, this.stancePoint, this.aim, this.lift, this.top, (this.crouch - 0.5) * 2, dt);
+    // 일어나는 동안에는 큐를 몸 쪽으로 거두고 받치던 손도 함께 물린다
+    const down = this.mode === 'stance', rising = !down && this.crouch > RISEN;
+    if (down) this.tipAt = tip;
+    if (down || rising) this.scene.aimCue(this.stancePoint, this.aim, this.lift, this.side, this.top, this.tipAt + (down ? 0 : 1.3 * ((1 - this.crouch) / (1 - RISEN)) ** 2));
+    else this.scene.hideCue();
+    this.scene.setBridge(down || rising ? this.stand : null, this.stancePoint, this.aim, this.lift, this.top, (this.crouch - 0.5) * 2, dt);
     const { act } = this;
     this.scene.setChalk(act?.kind === 'chalk' && !this.over ? act.time / CHALK_TIME : null, this.settings.left);
     this.scene.setDrink(act?.kind === 'beer' && !this.over ? act.time / DRINK_TIME : null);
@@ -1265,13 +1289,30 @@ export class Game {
     return blendPose(stand, stancePose(this.stancePoint, this.aim, height, this.posture, this.lift, this.look, this.sight), this.crouch);
   }
 
+  /** 이 자리에서 나는 소리가 들리는 쪽(왼쪽 -1에서 오른쪽 1)과 거리 */
+  private heard(at: Point, ear: Pose): { pan: number; distance: number } {
+    const dx = at.x - ear.x, dy = at.y - ear.y, distance = Math.hypot(dx, dy);
+    return { pan: (dx * Math.sin(ear.yaw) - dy * Math.cos(ear.yaw)) / Math.max(1, distance) * 0.8, distance };
+  }
+
+  /** 공이 구르는 소리. 여러 개가 구르면 빠르고 가까운 공의 자리에서 들린다. 메뉴를 열거나 공이 멈추면 끈다. */
+  private rumble(ear: Pose): void {
+    const p = this.playback;
+    let all = 0, loudest = 0, from = { pan: 0, distance: 0 };
+    if (p && this.playing) for (let i = 0; i < this.balls.length; i++) {
+      const v = p.speed(i), at = this.heard(p.ball(i), ear), loud = v / (1 + at.distance * 0.5);
+      all += v * v;
+      if (loud > loudest) { loudest = loud; from = at; }
+    }
+    this.sound.roll(Math.sqrt(all), from.pan, from.distance);
+  }
+
   private play(dt: number, ear: Pose): void {
     const p = this.playback!;
     for (const e of p.advance(dt)) {
       if (e.type === 'miscue' || dt > 0.5) continue;
-      const b = p.ball(e.type === 'ball' ? e.a : e.ball), dx = b.x - ear.x, dy = b.y - ear.y;
-      const distance = Math.hypot(dx, dy);
-      this.sound.event(e, (dx * Math.sin(ear.yaw) - dy * Math.cos(ear.yaw)) / Math.max(1, distance) * 0.8, distance);
+      const { pan, distance } = this.heard(p.ball(e.type === 'ball' ? e.a : e.ball), ear);
+      this.sound.event(e, pan, distance);
     }
     for (let i = 0; i < this.balls.length; i++) this.scene.setBall(i, p.ball(i), dt);
     if (this.feat && p.time >= this.feat.t) this.celebrate(this.feat);

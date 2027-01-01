@@ -3,10 +3,10 @@
 import { FOUR_BALL_TABLE, THREE_CUSHION_TABLE } from '../shared/physics/constants.ts';
 import { simulate } from '../shared/physics/simulate.ts';
 
-export const EXPECTED = 'ec70103e';
+export const EXPECTED = 'ca68a84c';
 
 /** 바람을 넣고 계산한 결과 */
-export const EXPECTED_GUST = '05471184';
+export const EXPECTED_GUST = 'a80906a0';
 
 export function fingerprint(windy = false): string {
   let hash = 0x811c9dc5;

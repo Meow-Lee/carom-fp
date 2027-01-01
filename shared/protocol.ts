@@ -15,7 +15,7 @@ import type { Judgement } from './rules/types.ts';
 import type { GameKind } from './setups.ts';
 
 /** 주고받는 형식이 바뀌면 올린다. 배포하기 전에 열어 둔 화면에는 새로고침하라고 알린다 */
-export const VERSION = 4;
+export const VERSION = 5;
 export const PASSWORD_LENGTH = { min: 4, max: 40 };
 export const HEIGHT_RANGE = { min: 120, max: 210 };
 export const TARGET_RANGE = { min: 1, max: 100 };

@@ -11,6 +11,9 @@ export class Sound {
   /** 마지막으로 소리 시계가 간 것을 본 때(ms)와 그 시계(초) */
   private alive = { at: 0, time: -1 };
   private patience = 1000;
+  /** 공이 천을 구르는 소리. 공이 움직이는 동안만 있다 */
+  private rolling: { ctx: AudioContext; source: AudioBufferSourceNode; low: BiquadFilterNode; level: GainNode; out: StereoPannerNode } | null = null;
+  private cloth: AudioBuffer | null = null;
 
   constructor() {
     const data = this.noise.getChannelData(0);
@@ -51,16 +54,72 @@ export class Sound {
   /** pan은 왼쪽 -1에서 오른쪽 1, distance는 듣는 사람까지의 거리(m) */
   event(e: SimEvent, pan: number, distance: number): void {
     const near = 1 / (1 + distance * 0.5);
-    if (e.type === 'ball') this.hit(2600, 0.05, 3500, Math.min(1, e.speed / 3) * near, pan);
-    else if (e.type === 'cushion') {
-      const level = Math.min(1, e.speed / 4) * 0.8 * near;
-      this.hit(110, 0.12, 350, level, pan);
-      this.hit(480, 0.05, 750, level * 0.35, pan); // 휴대폰 스피커는 낮은 소리를 거의 못 내므로 중간 음을 섞는다
+    // 낮은 소리마다 400~900Hz를 섞는다. 휴대폰 스피커는 그보다 낮은 소리를 거의 못 낸다
+    if (e.type === 'ball') {
+      // 세게 부딪칠수록 밝아지는 딱 소리에, 꽉 찬 공의 몸통과 밑의 석판이 울리는 소리를 섞는다
+      const hard = Math.min(1, e.speed / 3), level = hard * near;
+      this.hit(1650 + 650 * hard, 0.04, 2300 + 2400 * hard, level * 0.85, pan);
+      this.hit(820, 0.055, 1000, level * 0.55, pan);
+      this.hit(165, 0.1, 300, level * hard * 0.7, pan);
+    } else if (e.type === 'cushion') {
+      // 고무가 눌렸다 펴지는 길고 낮은 소리. 세게 맞으면 나무틀까지 울린다
+      const hard = Math.min(1, e.speed / 4), level = hard * 0.9 * near;
+      this.hit(88, 0.2, 260, level, pan);
+      this.hit(205, 0.13, 420, level * 0.5, pan);
+      this.hit(470, 0.06, 720, level * 0.35, pan);
+      if (hard > 0.45) this.hit(138, 0.34, 520, (hard - 0.45) * 0.7 * near, pan);
     }
   }
 
+  /**
+   * 공이 구르는 소리를 지금 속도에 맞춘다. 공이 가는 동안 화면마다 부르고, 모두 멈추면 speed를 0으로 부른다.
+   * 다른 탭으로 가면 화면이 멈춰 더 부르지 못하므로, 부르지 않으면 0.3초 뒤에 저절로 잦아들게 해 둔다.
+   */
+  roll(speed: number, pan: number, distance: number): void {
+    const { ctx } = this;
+    if (this.rolling && (speed <= 0 || this.rolling.ctx !== ctx)) this.hush();
+    if (speed <= 0 || ctx.state !== 'running') return;
+    const r = this.rolling ??= this.startRolling(), t = ctx.currentTime, fast = Math.min(1, speed / 3.5);
+    r.level.gain.cancelScheduledValues(t);
+    r.level.gain.setTargetAtTime(0.3 * Math.sqrt(fast) * Math.min(1, speed / 0.15) * this.volume / (1 + distance * 0.5), t, 0.04);
+    r.level.gain.setTargetAtTime(0, t + 0.3, 0.05);
+    r.low.frequency.setTargetAtTime(260 + 620 * fast, t, 0.05);
+    r.out.pan.setTargetAtTime(pan, t, 0.05);
+  }
+
+  private startRolling(): NonNullable<Sound['rolling']> {
+    const { ctx } = this;
+    if (!this.cloth) {
+      // 짧은 잡음을 되풀이하면 같은 무늬가 들리므로 길게 만들고, 낮은 쪽을 키워 묵직하게 한다
+      this.cloth = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+      const data = this.cloth.getChannelData(0);
+      let slow = 0;
+      for (let i = 0; i < data.length; i++) { slow = slow * 0.985 + (Math.random() * 2 - 1) * 0.015; data[i] = slow * 9; }
+      // 끝과 처음이 이어지게 한다
+      for (let i = 0, n = 2000; i < n; i++) { const k = i / n; data[data.length - n + i] = data[data.length - n + i] * (1 - k) + data[0] * k; }
+    }
+    const source = new AudioBufferSourceNode(ctx, { buffer: this.cloth, loop: true }), low = new BiquadFilterNode(ctx, { type: 'lowpass', frequency: 260, Q: 0.6 });
+    const level = new GainNode(ctx, { gain: 0 }), out = new StereoPannerNode(ctx, { pan: 0 });
+    source.connect(low).connect(level).connect(out).connect(ctx.destination);
+    source.start();
+    return { ctx, source, low, level, out };
+  }
+
+  private hush(): void {
+    const r = this.rolling;
+    this.rolling = null;
+    if (!r || r.ctx.state === 'closed') return;
+    const t = r.ctx.currentTime;
+    r.level.gain.cancelScheduledValues(t);
+    r.level.gain.setTargetAtTime(0, t, 0.03);
+    r.source.stop(t + 0.2);
+    r.source.onended = () => r.out.disconnect();
+  }
+
   cue(speed: number, miscue: boolean): void {
-    this.hit(miscue ? 1500 : 750, 0.05, miscue ? 5000 : 1300, 0.3 + 0.5 * Math.min(1, speed / 4), 0);
+    const level = 0.3 + 0.5 * Math.min(1, speed / 4);
+    this.hit(miscue ? 1500 : 640, 0.05, miscue ? 5000 : 1150, level, 0);
+    if (!miscue) { this.hit(178, 0.1, 340, level * 0.75, 0); this.hit(430, 0.07, 620, level * 0.35, 0); } // 큐와 공의 무게
     if (miscue) this.voice(1900, 1150, 0.16, 2600, 0.12, 0, 0.01); // 삑
   }
 
