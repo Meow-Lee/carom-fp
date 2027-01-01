@@ -1322,8 +1322,9 @@ export class Game {
 
   private notice(): string | null {
     if (this.scene.crowd.blowing) return '난입! 구경꾼이 공을 불었습니다';
-    if (this.rivalDance) return this.online ? `${this.online.names[this.rivalDance.by]} 님이 도발합니다` : 'AI가 도발합니다';
+    // 세러머니는 끝까지 이어지므로 잠깐 뜨는 소식을 먼저 알린다
     if (this.news && performance.now() < this.news.until) return this.news.text;
+    if (this.rivalDance) return this.online ? `${this.online.names[this.rivalDance.by]} 님이 도발합니다` : 'AI가 도발합니다';
     return null;
   }
 

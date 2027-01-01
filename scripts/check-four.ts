@@ -77,7 +77,6 @@ await open([], async pages => {
   // 구르거나 엎드린 사이에 세 번째 사람이 나가도 나머지는 이어서 한다
   await b.hold('KeyT');
   await until(async () => (await a.text()).includes('영희 님이 도발합니다'), 3).then(() => expect(true, '세러머니가 모두에게 보인다'), () => console.log('  (세러머니할 실수가 아니었음)'));
-  await b.hold('KeyW', 60);
   await pages[2].run('document.exitPointerLock()');
   await c.press('기권'); await c.press('기권하기');
   await c.sees('구경하는 중입니다');
