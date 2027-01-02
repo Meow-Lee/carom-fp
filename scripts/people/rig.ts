@@ -10,7 +10,12 @@ if (!out) throw new Error('재료, 그림이 든 GLB, 결과의 경로를 차례
 interface Source { bones: Record<string, [number[], number[]]>; tris: number[][]; uv: number[][][]; normal: number[][][]; position: number[][]; weight: Record<string, number>[]; part?: number[] }
 const src: Source = JSON.parse(readFileSync(from, 'utf8'));
 const open = (path: string) => { const b = readFileSync(path), n = b.readUInt32LE(12); return { json: JSON.parse(String(b.subarray(20, 20 + n))), bin: b.subarray(28 + n) }; };
-const base = open(join(import.meta.dirname, '../../public/models/hoodie.glb')), { nodes } = base.json, joints: number[] = base.json.skins[0].joints, names = joints.map(j => nodes[j].name as string);
+const base = open(join(import.meta.dirname, '../../public/models/hoodie.glb')), { nodes } = base.json, all: number[] = base.json.skins[0].joints;
+// 얼굴의 뼈(face.ts)는 이 몸에 맞춰 새로 단다. 늘 맨 뒤에 있다
+const plain = all.filter(j => !/^(Jaw|Lip|Mouth)/.test(nodes[j].name)), extra = new Set(all.filter(j => !plain.includes(j)));
+for (const n of nodes) if (n.children) n.children = n.children.filter((c: number) => !extra.has(c));
+if (extra.size) nodes.length = Math.min(...extra);
+const joints = plain, names = joints.map(j => nodes[j].name as string);
 const parent = new Map<string, string>();
 for (const n of nodes) for (const c of n.children ?? []) parent.set(nodes[c].name, n.name);
 
@@ -81,6 +86,16 @@ for (const s of ['L', 'R']) TWIST.forEach((u, i) => {
   names.push(name); parent.set(name, up); joints.push(nodes.push({ name }) - 1); nodes.find((n: { name: string }) => n.name === up).children.push(nodes.length - 1);
   bind.set(name, { at: spot.get(up)!.clone().lerp(spot.get(`Wrist.${s}`)!, u), turn: bind.get(up)!.turn.clone() });
 });
+// 얼굴의 뼈. 기준 자세에서 위는 z, 앞은 -y를 보게 두어 어느 인물이든 같은 값으로 입을 움직인다(people.ts의 MOUTH)
+const FACE: [string, string, Vector3][] = src.bones.jaw ? [
+  ['Jaw', 'Head', head('jaw')], ['LipLow', 'Jaw', tail('oris02')], ['LipTop', 'Head', head('oris05')],
+  ['Mouth.L', 'Head', tail('levator05.L')], ['Mouth.R', 'Head', tail('levator05.R')],
+] : [];
+for (const [name, up, at] of FACE) {
+  names.push(name); parent.set(name, up); joints.push(nodes.push({ name }) - 1); (nodes.find((n: { name: string }) => n.name === up).children ??= []).push(nodes.length - 1);
+  bind.set(name, { at: at.multiplyScalar(size), turn: new Quaternion() });
+  nodes.at(-1).rotation = bind.get(up)!.turn.clone().invert().toArray();
+}
 for (const i of joints) {
   const n = nodes[i], up = parent.get(n.name)!, b = bind.get(n.name)!, p = bind.get(up);
   // 바닥에 매인 뼈(몸통과 발)는 동작에 든 자리를 쓰므로 그대로 둔다
@@ -95,7 +110,9 @@ const boneOf = (b: string): string => {
   if (finger) return finger[1] === '1' ? `Thumb${finger[2]}.${s}` : `${FINGERS[Number(finger[1]) - 2][0]}${Number(finger[2]) + 1}.${s}`;
   if (name.startsWith('metacarpal')) return `${FINGERS[Number(name.at(-1)) - 1][0]}1.${s}`;
   const limb = ([['pelvis', 'Hips'], ['breast', 'Chest'], ['clavicle', 'Shoulder.'], ['shoulder01', 'Shoulder.'], ['upperarm', 'UpperArm.'], ['lowerarm', 'LowerArm.'], ['wrist', 'Wrist.'], ['upperleg', 'UpperLeg.'], ['lowerleg', 'LowerLeg.'], ['foot', 'Foot.'], ['toe', 'Foot.']] as const).find(([k]) => name.startsWith(k));
-  // 나머지는 모두 얼굴의 뼈다
+  // 나머지는 모두 얼굴의 뼈다. 콧방울(levator06)과 눈 둘레는 움직이지 않는다
+  const face = FACE.length && ([['jaw', 'Jaw'], ['special04', 'Jaw'], ['oris01', 'LipLow'], ['oris02', 'LipLow'], ['oris06', s ? 'LipLow' : 'LipTop'], ['oris07', 'LipLow'], ['oris0', 'LipTop'], ['levator05', 'Mouth.'], ['risorius03', 'Mouth.']] as const).find(([k]) => name.startsWith(k));
+  if (face) return face[1].endsWith('.') ? face[1] + s : face[1];
   return !limb ? 'Head' : limb[1].endsWith('.') ? limb[1] + s : limb[1];
 };
 const pull = src.weight.map((w, i) => {
@@ -103,6 +120,10 @@ const pull = src.weight.map((w, i) => {
   const add = (name: string, v: number) => { const k = names.indexOf(name); if (v > 0) sum.set(k, (sum.get(k) ?? 0) + v); };
   for (const [b, v] of Object.entries(w)) {
     const name = boneOf(b), s = name.at(-1);
+    if (/^oris0[37]/.test(b) && FACE.length) { // 입술의 끝은 위아래 어느 쪽도 아닌 입꼬리를 따라간다
+      const far = Math.min(1, Math.max(0, (Math.abs(src.position[i][0]) - 0.007) / 0.01)), side = far * far * (3 - 2 * far);
+      add(`Mouth.${b.at(-1)}`, v * side); add(name, v * (1 - side)); continue;
+    }
     if (!name.startsWith('LowerArm')) { add(name, v); continue; }
     // 팔꿈치에서 손목으로 갈수록 더 비틀리게 나눈다
     const from = head(`lowerarm01.${s}`), line = head(`wrist.${s}`).sub(from), u = new Vector3(...src.position[i]).sub(from).dot(line) / line.lengthSq();
@@ -115,16 +136,50 @@ const pull = src.weight.map((w, i) => {
   return { who: Array.from({ length: 4 }, (_, k) => top[k]?.[0] ?? 0), bytes: Array.from({ length: 4 }, (_, k) => bytes[k] ?? 0) };
 });
 
+// ---------- 입안 ----------
+const lip = FACE.length ? tail('oris01') : null;
+/** 얼굴 겉면은 옆으로 갈수록 뒤로 휜다. 입술 사이에서 잰 그 자리의 깊이 */
+const curve = (x: number) => lip!.y + 21 * x * x;
+/** 입을 벌렸을 때 입안이 살색으로 보이지 않게, 입술에서 안으로 들어갈수록 어둡게 한다 */
+const inside = ([x, y, z]: number[]): number[] => {
+  const deep = lip && Math.abs(x) < 0.026 && y < -0.05 && Math.abs(z - lip.z) < 0.022 ? Math.min(1, Math.max(0, (y - curve(x) - 0.008) / 0.008)) : 0;
+  return [255 - 205 * deep, 255 - 238 * deep, 255 - 236 * deep, 255].map(Math.round);
+};
+/** 입술 뒤에 어두운 주머니를 달아 입을 벌려도 머리 안쪽이 보이지 않게 한다. 아래 절반은 턱을 따라 벌어진다 */
+const addPocket = (): void => {
+  const light = src.uv[0][0], first = position.length / 3, N = 8;
+  for (let i = 0; i <= N; i++) for (let j = 0; j <= N; j++) {
+    const round = (v: number) => Math.sign(v) * (1 - (1 - Math.abs(v)) ** 2), a = round(i / N * 2 - 1), b = round(j / N * 2 - 1), x = a * 0.0235, deep = 0.03 * (1 - Math.max(Math.abs(a), Math.abs(b)) ** 6);
+    position.push(...new Vector3(x, curve(x) + 0.006 + deep, lip!.z + b * 0.0155).multiplyScalar(size).toArray()); normal.push(0, -1, 0); uv.push(light[0], 1 - light[1]); part.push(0);
+    const down = Math.min(1, Math.max(0, 0.5 - b)); who.push(names.indexOf('Head'), names.indexOf('Jaw'), 0, 0); weight.push(255 - Math.round(255 * down), Math.round(255 * down), 0, 0); color.push(38, 10, 12, 255);
+  }
+  for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) { const a = first + i * (N + 1) + j, b = a + N + 1; index.push(a, a + 1, b, b, a + 1, b + 1); }
+};
+/** 윗니와 아랫니. 낱낱이 나누지 않고 활처럼 휜 띠로 둔다 */
+const addTeeth = (): void => {
+  const light = src.position.reduce((m, p, i) => p[2] > src.position[m][2] ? i : m, 0), k = src.tris.findIndex(t => t.includes(light)), [u, v] = src.uv[k][src.tris[k].indexOf(light)], N = 8;
+  for (const [bone, top, low, front] of [['Head', 0.009, -0.0015, 0.0115], ['Jaw', -0.004, -0.011, 0.0135]] as const) {
+    const first = position.length / 3;
+    for (let i = 0; i <= N; i++) for (const z of [top, low]) {
+      const a = (i / N - 0.5) * 2.5, out = new Vector3(Math.sin(a) * 0.0195, lip!.y + front + 0.024 * (1 - Math.cos(a)), lip!.z + z);
+      position.push(...out.multiplyScalar(size).toArray()); normal.push(Math.sin(a), -Math.cos(a), 0); uv.push(u, 1 - v); who.push(names.indexOf(bone), 0, 0, 0); weight.push(255, 0, 0, 0); part.push(0);
+      const dim = 1 - 0.55 * Math.abs(i / N - 0.5) * 2; color.push(...[255 * dim, 248 * dim, 232 * dim].map(Math.round), 255);
+    }
+    for (let i = 0; i < N; i++) { const a = first + i * 2; index.push(a, a + 1, a + 2, a + 2, a + 1, a + 3); }
+  }
+};
+
 // ---------- GLB로 쓰기 ----------
-const position: number[] = [], normal: number[] = [], uv: number[] = [], who: number[] = [], weight: number[] = [], part: number[] = [], index: number[] = [], seen = new Map<string, number>();
+const position: number[] = [], normal: number[] = [], uv: number[] = [], who: number[] = [], weight: number[] = [], part: number[] = [], color: number[] = [], index: number[] = [], seen = new Map<string, number>();
 src.tris.forEach((t, k) => t.forEach((v, c) => {
   const key = `${v},${src.uv[k][c]},${src.normal[k][c]}`; let i = seen.get(key);
   if (i === undefined) {
     seen.set(key, i = position.length / 3);
-    position.push(...src.position[v].map(x => x * size)); normal.push(...new Vector3(...src.normal[k][c]).normalize().toArray()); uv.push(src.uv[k][c][0], 1 - src.uv[k][c][1]); who.push(...pull[v].who); weight.push(...pull[v].bytes); part.push(src.part?.[v] ?? 0);
+    color.push(...inside(src.position[v])); position.push(...src.position[v].map(x => x * size)); normal.push(...new Vector3(...src.normal[k][c]).normalize().toArray()); uv.push(src.uv[k][c][0], 1 - src.uv[k][c][1]); who.push(...pull[v].who); weight.push(...pull[v].bytes); part.push(src.part?.[v] ?? 0);
   }
   index.push(i);
 }));
+if (lip && !src.part) { addPocket(); addTeeth(); }
 if (position.length / 3 > 65535) throw new Error('꼭짓점이 너무 많습니다');
 const parts: Buffer[] = [], views: object[] = [], accessors: object[] = []; let offset = 0;
 const store = (raw: Buffer): number => { const pad = (4 - raw.length % 4) % 4; views.push({ buffer: 0, byteOffset: offset, byteLength: raw.length }); parts.push(raw, Buffer.alloc(pad)); offset += raw.length + pad; return views.length - 1; };
@@ -137,6 +192,7 @@ const primitive = {
   attributes: {
     POSITION: write(Float32Array.from(position), 'VEC3', 3, { min: bound(Math.min), max: bound(Math.max) }), NORMAL: write(Float32Array.from(normal), 'VEC3', 3), TEXCOORD_0: write(Float32Array.from(uv), 'VEC2', 2),
     JOINTS_0: write(Uint8Array.from(who), 'VEC4', 4), WEIGHTS_0: write(Uint8Array.from(weight), 'VEC4', 4, { normalized: true }),
+    ...(lip && !src.part && { COLOR_0: write(Uint8Array.from(color), 'VEC4', 4, { normalized: true }) }),
     ...(src.part && { _PART: write(Uint8Array.from(part), 'SCALAR', 1) }),
   }, indices: write(Uint16Array.from(index), 'SCALAR', 1), material: 0,
 };

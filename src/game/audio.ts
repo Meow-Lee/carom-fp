@@ -167,6 +167,23 @@ export class Sound {
   /** 구경꾼이 입으로 부는 소리 */
   blow(): void { this.hit(0, 1.3, 900, 0.4, 0); this.hit(0, 1.1, 2600, 0.14, 0); }
 
+  /** 구경꾼이 손가락을 물고 부는 휘파람: 올라갔다 내려온다 */
+  whistle(): void {
+    const { ctx } = this, gain = 0.07 * this.volume;
+    if (ctx.state !== 'running' || gain < 0.002) return;
+    const t = ctx.currentTime, osc = new OscillatorNode(ctx, { type: 'sine', frequency: 1500 }), envelope = new GainNode(ctx, { gain: 0 }), out = new StereoPannerNode(ctx, { pan: Math.random() * 1.2 - 0.6 });
+    osc.frequency.setValueAtTime(1500, t);
+    osc.frequency.exponentialRampToValueAtTime(2700, t + 0.16);
+    osc.frequency.exponentialRampToValueAtTime(1900, t + 0.42);
+    envelope.gain.setValueAtTime(0.0001, t);
+    envelope.gain.exponentialRampToValueAtTime(gain, t + 0.05);
+    envelope.gain.setValueAtTime(gain, t + 0.3);
+    envelope.gain.exponentialRampToValueAtTime(0.0001, t + 0.44);
+    osc.connect(envelope).connect(out).connect(ctx.destination);
+    osc.start(t); osc.stop(t + 0.46);
+    osc.onended = () => out.disconnect();
+  }
+
   applause(): void { for (let i = 0; i < 60; i++) this.hit(0, 0.05, 1100 + Math.random() * 1500, 0.09 + Math.random() * 0.08, Math.random() * 1.6 - 0.8, Math.random() * 1.9); }
 
   /** 멋진 득점: 쿠션을 많이 돌수록 높이 올라가는 짧은 가락과 마지막 화음 */

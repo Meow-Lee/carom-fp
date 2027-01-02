@@ -22,6 +22,14 @@ export function buildBeer(): THREE.Group {
   return g;
 }
 
+/** 구경꾼의 휴대폰. 화면이 +z를 보고, 아래쪽을 쥔다 */
+export function buildPhone(): THREE.Group {
+  const g = new THREE.Group(), body = new THREE.Mesh(new THREE.BoxGeometry(0.074, 0.15, 0.008), new THREE.MeshLambertMaterial({ color: '#1c1d22' })), screen = new THREE.Mesh(new THREE.PlaneGeometry(0.067, 0.14), new THREE.MeshBasicMaterial({ color: '#b9d4f2' }));
+  screen.position.z = 0.0045;
+  g.add(body, screen);
+  return g;
+}
+
 /** 오른손이 뒤에서 병을 감싸 쥔다. 엄지는 앞에 보인다. */
 const GRIP: Grip = {
   fingers: [

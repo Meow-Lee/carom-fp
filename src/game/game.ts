@@ -30,7 +30,7 @@ import { DRINK_TIME, GULPS, OPEN_AT } from './drink.ts';
 import { PACE } from './forecast.ts';
 import type { Forecast } from './forecast.ts';
 import { Forecaster } from './forecaster.ts';
-import { FEAT_TIME, featOf } from './feat.ts';
+import { FEAT_TIME, featOf, suspenseOf } from './feat.ts';
 import type { Feat } from './feat.ts';
 import { bodiesFor, riseFrom, takeStance } from './bridge.ts';
 import type { Stand } from './bridge.ts';
@@ -249,6 +249,9 @@ export class Game {
 
   /** 이번 샷이 쿠션을 세 번 이상 돌아 득점하면 그때와, 이미 축하한 것을 화면에서 지울 때(performance.now 기준) */
   private feat: Feat | null = null;
+  /** 구경꾼이 숨을 죽이는 때(친 뒤, 초)와, 이번 샷에서 숨을 죽였는지 */
+  private suspense: number | null = null;
+  private held = false;
   private fete: { feat: Feat; until: number } | null = null;
 
   private at: Point = { x: -2.1, y: -1.5 };
@@ -578,6 +581,8 @@ export class Game {
     if (s.phase !== 'over') { this.mock = this.rivalDance = null; if (isDance(this.act?.kind)) this.act = null; }
     this.online.waiting = false;
     this.standUp();
+    // 기권이나 시간 초과로 끝난 경기는 샷의 결과 없이 여기로 온다
+    this.ovation(s.match);
     this.match = s.match;
     this.cue = s.match.ball;
     this.balls = s.balls;
@@ -603,6 +608,7 @@ export class Game {
       this.playback.swap(blown);
       this.balls = blown.final;
       this.feat = this.fete ? null : featOf(this.kind, blown.events, this.cue);
+      this.suspense = this.held ? null : suspenseOf(this.kind, blown.events, this.cue);
       this.miscue = !!r.shot.slip;
       if (r.gust) this.scene.crowd.enter(r.gust, this.playback.time, this.setup.table);
     }
@@ -987,6 +993,8 @@ export class Game {
     }
     this.mock = this.fete = null;
     this.feat = featOf(this.kind, result.events, this.cue);
+    this.suspense = suspenseOf(this.kind, result.events, this.cue);
+    this.held = false;
     this.miscue = result.events[0]?.type === 'miscue';
     this.lastSpeed = speed;
     this.call = null;
@@ -999,12 +1007,14 @@ export class Game {
   /** 공이 모두 멈춘 뒤 점수와 차례를 정한다. */
   private settle(): void {
     const o = this.online;
+    this.scene.crowd.relax();
     if (o) {
       const r = o.outcome;
       o.waiting = r === null;
       if (!r) return;
       this.call = callShot(this.kind, r.judgement, this.match, r.match);
       this.respond(r.judgement, r.by);
+      this.ovation(r.match);
       this.match = r.match;
       this.balls = r.balls;
       this.cue = r.match.ball;
@@ -1018,6 +1028,7 @@ export class Game {
     this.respond(j, this.turn);
     if (before) {
       const { match, change } = applyShot(before, j);
+      this.ovation(match);
       this.match = match;
       this.cue = match.ball;
       if (change === 'last') this.balls = openingBalls(match.kind, 1);
@@ -1040,10 +1051,19 @@ export class Game {
     if (dance) this.teased(this.bot!.seat, dance);
     // 쿠션을 세 번 이상 돈 득점은 공이 맞은 순간에 이미 축하했다
     if (j.scored && this.fete) return;
-    // 두 공을 다 맞히고도 쿠션이 모자란 것은 아까운 샷이다
-    if (!j.scored && !foul) { if (j.hits === 2) crowd.react('sigh', 1.8); return; }
-    crowd.react(j.scored ? 'clap' : 'laugh');
+    // 두 공을 다 맞히고도 쿠션이 모자라거나, 숨죽여 보던 공이 그냥 지나간 것은 아까운 샷이다
+    if (!j.scored && !foul) { if (j.hits === 2 || this.held) crowd.react('sigh', 2.2); return; }
+    // 이어서 세 번 넘게 넣고 있으면 더 크게 좋아한다
+    const hot = j.scored && (this.match?.players[shooter]?.run ?? 0) >= 2;
+    crowd.react(j.scored ? hot ? 'wow' : 'clap' : 'laugh');
     if (j.scored) this.sound.applause(); else this.sound.laugh();
+  }
+
+  /** 하던 경기가 이제 끝났으면 구경꾼이 모두 일어나 환호한다. */
+  private ovation(next: Match): void {
+    if (next.winner === null || this.match?.winner !== null) return;
+    this.scene.crowd.react('win', 8);
+    this.sound.applause();
   }
 
   private get mockable(): boolean {
@@ -1220,7 +1240,7 @@ export class Game {
     this.scene.setDrink(act?.kind === 'beer' && !this.over ? act.time / DRINK_TIME : null);
     this.scene.setHaze(this.playing ? haze(this.bodies[this.me].drunk, now / 1000) * BLUR : 0);
     this.scene.setForecast(this.foresee(), this.above);
-    for (const s of this.scene.updateCrowd(dt, this.watched())) { if (s === 'step') this.sound.step(); else if (s === 'blow') this.sound.blow(); else this.sound.laugh(); }
+    for (const s of this.scene.updateCrowd(dt, this.watched())) { if (s === 'step') this.sound.step(); else if (s === 'blow') this.sound.blow(); else if (s === 'whistle') this.sound.whistle(); else this.sound.laugh(); }
     this.scene.render();
     this.publish();
     this.frame = requestAnimationFrame(this.tick);
@@ -1319,6 +1339,7 @@ export class Game {
       this.sound.event(e, pan, distance);
     }
     for (let i = 0; i < this.balls.length; i++) this.scene.setBall(i, p.ball(i), dt);
+    if (this.suspense !== null && p.time >= this.suspense) { this.suspense = null; this.held = true; this.scene.crowd.react('hush', 12); }
     if (this.feat && p.time >= this.feat.t) this.celebrate(this.feat);
     if (p.done) { this.playback = null; this.settle(); this.placeBalls(); }
   }

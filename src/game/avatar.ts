@@ -7,7 +7,8 @@ import { around, takeStance } from './bridge.ts';
 import type { Form, Stand } from './bridge.ts';
 import { toThree } from './coords.ts';
 import { buildBeer, DRINK_TIME } from './drink.ts';
-import { dance, danceTurn } from './dance.ts';
+import { beatsOf, dance, danceTurn } from './dance.ts';
+import { cheer, follow, REST, SIP, Speech } from './mouth.ts';
 import type { Hand, Look, People, Person, Posture } from './people.ts';
 import { ANKLE, frame } from './postures.ts';
 import type { Frame } from './postures.ts';
@@ -55,6 +56,7 @@ export class Avatar {
   /** 겨냥하는 큐의 마지막 자리 */
   private aimed: { tip: V; toButt: V } | null = null;
   /** 친 뒤 지난 시간(초)과 그때의 큐 간격 */
+  private speech: { said: Speech; time: number } | null = null;
   private hit: { time: number; from: number } | null = null;
   private readonly bottle = buildBeer();
   /** 지금 자세와 바로 앞 자세. 바뀔 때 둘을 섞는다 */
@@ -113,6 +115,8 @@ export class Avatar {
   fade(a: number, dt: number): number { return this.person?.fade(a, dt) ?? 1; }
   /** 이 사람이 방금 쳤다. 자세는 드문드문 오므로 미는 동작은 여기서 만든다. */
   strike(): void { this.hit = { time: 0, from: this.shown?.cue?.gap ?? 0.15 }; }
+  /** 말풍선의 글을 입으로 말한다. */
+  say(text: string): void { this.speech = { said: new Speech(text), time: 0 }; }
   get act(): AvatarPose['act'] { return this.target?.act ?? null; }
 
   /** 사람 모델을 입힌다. */
@@ -244,6 +248,11 @@ export class Avatar {
     const p = this.shown!, h = this.height, feet = toThree(this.root.x, this.root.y, 0), { body, settle } = this, spin = isDance(p.act) ? danceTurn(p.act, this.acting) : 0;
     const yaw = body ? p.yaw + Math.atan2(Math.sin(body.facing - p.yaw), Math.cos(body.facing - p.yaw)) * ease(settle / 0.6) : p.yaw + spin;
     person.place(feet.x, feet.z, yaw, p.up);
+    if (this.speech) this.speech.time += this.dt;
+    const words = this.speech?.said.at(this.speech.time) ?? null;
+    if (!words) this.speech = null;
+    // 마시는 동안에는 말하던 입도 병에 댄다
+    follow(person.mouth, p.act === 'beer' ? SIP : words ?? (isDance(p.act) ? cheer(this.acting, beatsOf(p.act).filter(b => b.sound === 'shout').map(b => b.t)) : REST), this.dt);
     person.animate(this.dt, this.speed, this.backward);
 
     const f = frame(feet.x, feet.z, p.yaw + spin, h, p.up), along = (d: number) => tip.clone().addScaledVector(toButt, d);

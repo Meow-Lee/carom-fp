@@ -6,7 +6,7 @@ import type { AvatarPose, Body } from '../../shared/protocol.ts';
 import { SETUPS } from '../../shared/setups.ts';
 import { takeStance } from '../game/bridge.ts';
 import { stancePose, standBehind, standingPose, viewOf } from '../game/player.ts';
-import { IDLING, REACTIONS, WATCHING } from '../game/antics.ts';
+import { BORED, IDLING, OPENER, REACTIONS, WATCHING } from '../game/antics.ts';
 import type { Antic } from '../game/antics.ts';
 import type { Look } from '../game/people.ts';
 import { drawBoard } from '../game/board.ts';
@@ -111,7 +111,7 @@ export async function draw(sheet: 'places' | 'motion' | 'heights' | 'mine' | 'fo
   };
   if (sheet === 'crowd') {
     // 구경꾼의 동작을 앉은 사람과 선 사람에게 하나씩 시켜 0.35초 간격으로 본다
-    const antics = [...new Map(Object.entries({ ...WATCHING, ...IDLING, ...Object.fromEntries(Object.entries(REACTIONS).flatMap(([k, l]) => l.map((a, i) => [k + i, a]))) }).map(([name, a]) => [a as Antic, name]))], w = 200, h = 200, n = 6;
+    const antics = [...new Map(Object.entries({ ...WATCHING, ...IDLING, ...BORED, ...OPENER, ...Object.fromEntries(Object.entries(REACTIONS).flatMap(([k, l]) => l.map((a, i) => [k + i, a]))) }).map(([name, a]) => [a as Antic, name]))], w = 200, h = 200, n = 6;
     out.width = w * n * 4; out.height = Math.ceil(antics.length / 2) * h; c.font = '15px sans-serif'; c.fillStyle = '#fff';
     canvas.style.width = canvas.style.height = '200px';
     const crowd = scene.crowd as any;

@@ -341,8 +341,8 @@ export class Scene {
     }
   }
 
-  /** 말한 사람의 머리 위에 띄운다. */
-  rivalSays(seat: number, text: string): void { this.rival(seat)?.label.say(text); }
+  /** 말한 사람의 머리 위에 띄우고 입을 움직인다. */
+  rivalSays(seat: number, text: string): void { const r = this.rival(seat); r?.label.say(text); r?.avatar.say(text); }
 
   /** 이 사람이 방금 쳤다. */
   rivalStrikes(seat: number): void { this.rival(seat)?.avatar.strike(); }

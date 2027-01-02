@@ -5,12 +5,26 @@ import { LOOKS, playerLooks } from '../src/game/people.ts';
 
 const model = (name: string) => { const b = readFileSync(join(import.meta.dirname, `../public/models/${name}.glb`)); return JSON.parse(String(b.subarray(20, 20 + b.readUInt32LE(12)))); };
 const bones = (name: string): string[] => { const { skins, nodes } = model(name); return skins[0].joints.map((i: number) => nodes[i].name); };
+const FACE = ['Jaw', 'LipLow', 'LipTop', 'Mouth.L', 'Mouth.R'];
+/** 눈에 띌 만큼(무게 20% 넘게) 꼭짓점을 움직이는 뼈 */
+const joints = (name: string): Set<string> => {
+  const b = readFileSync(join(import.meta.dirname, `../public/models/${name}.glb`)), { meshes, accessors, bufferViews } = model(name), at = meshes[0].primitives[0].attributes, bin = b.subarray(28 + b.readUInt32LE(12)), names = bones(name);
+  const [who, pull] = [at.JOINTS_0, at.WEIGHTS_0].map((i: number) => bin.subarray(bufferViews[accessors[i].bufferView].byteOffset)), used = new Set<string>();
+  for (let i = 0; i < accessors[at.JOINTS_0].count * 4; i++) if (pull[i] > 50) used.add(names[who[i]]);
+  return used;
+};
 
 describe('인물 모델', () => {
   const base = bones('hoodie');
   it.each([...LOOKS, 'hand'])('%s의 뼈에 동작이 쓰는 이름이 모두 있다', name => {
     const has = new Set(bones(name));
-    expect(base.filter(b => !has.has(b))).toEqual([]);
+    // 1인칭 손에는 얼굴이 없다
+    expect(base.filter(b => !has.has(b) && !(name === 'hand' && FACE.includes(b)))).toEqual([]);
+  });
+  it.each([...LOOKS])('%s에는 말할 때 움직이는 얼굴의 뼈가 있고, 살이 붙어 있다', name => {
+    expect(bones(name)).toEqual(expect.arrayContaining(FACE));
+    const used = joints(name);
+    for (const b of FACE) expect(used.has(b), b).toBe(true);
   });
   it.each(['seorin', 'hand'])('%s에는 아래팔을 비트는 뼈와 그림이 있다', name => {
     expect(bones(name)).toEqual(expect.arrayContaining(['Twist1.L', 'Twist2.L', 'Twist1.R', 'Twist2.R']));

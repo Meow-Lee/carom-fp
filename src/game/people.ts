@@ -10,6 +10,9 @@ export const LOOKS = ['hoodie', 'casual', 'suit', 'farmer', 'worker', 'punk', 'r
 export type Look = typeof LOOKS[number];
 export type Gait = 'Idle_Neutral' | 'Walk' | 'Run';
 
+/** 입의 모양. 모두 0이면 다문 입이다. open은 벌린 정도, round는 오므린 정도(-1이면 옆으로 벌림), smile은 입꼬리(-1이면 내림) */
+export interface Mouth { open: number; round: number; smile: number }
+
 /**
  * 손이 닿을 자리와 손가락이 향하는 쪽, 손바닥이 보는 쪽(모두 three 좌표).
  * touch는 손의 어디가 at에 닿는지로, 손목에서 손가락 쪽, 손바닥 쪽, 검지 쪽이며 단위는 손목에서 손가락 뿌리까지의 길이다.
@@ -123,11 +126,14 @@ export class Person {
   private readonly shin: [number, number];
   private readonly twists: Record<'L' | 'R', THREE.Object3D[]>;
   private readonly wristRest: Record<'L' | 'R', THREE.Quaternion>;
+  /** 지금 입의 모양. 얼굴의 뼈가 없는 인물은 움직이지 않는다 */
+  readonly mouth: Mouth = { open: 0, round: 0, smile: 0 };
   private gait: Gait = 'Idle_Neutral';
   /** 동작만으로 만든 자세. 덧씌운 자세를 지우고 다음 동작을 이어 가는 데 쓴다 */
   private readonly plain: { bone: THREE.Object3D; at: V; turn: THREE.Quaternion }[] = [];
   private readonly q = new THREE.Quaternion();
   private readonly r = new THREE.Quaternion();
+  private readonly v = new THREE.Vector3();
 
   constructor(from: Template, clips: THREE.AnimationClip[], fist: Map<string, THREE.Quaternion>, heightCm: number, paint: Record<string, string>) {
     const body = clone(from.scene);
@@ -136,7 +142,7 @@ export class Person {
     this.mesh = skinned(body);
     const geometry = this.mesh.geometry.clone();
     // 눈썹과 속눈썹은 그림의 투명한 곳을 오려 낸다. 머리카락과 옷깃은 얇은 한 겹이라 안쪽도 그린다
-    if (from.map) this.skin = new THREE.MeshLambertMaterial({ map: from.map, alphaTest: 0.5, side: THREE.DoubleSide });
+    if (from.map) this.skin = new THREE.MeshLambertMaterial({ map: from.map, vertexColors: geometry.hasAttribute('color'), alphaTest: 0.5, side: THREE.DoubleSide });
     else { this.skin = material.clone(); geometry.setAttribute('color', paintParts(geometry, from.colors, paint)); }
     this.mesh.geometry = geometry;
     this.mesh.material = this.skin;
@@ -205,7 +211,20 @@ export class Person {
     this.mixer.update(dt);
     for (const p of this.plain) { p.at.copy(p.bone.position); p.turn.copy(p.bone.quaternion); }
     for (const s of SIDES) this.wring(s);
+    this.speak();
     this.group.updateWorldMatrix(true, true);
+  }
+
+  /** 얼굴의 뼈를 입의 모양대로 옮긴다. 뼈의 기준은 위가 z, 앞이 -y이고 1m가 0.01이다. */
+  private speak(): void {
+    const jaw = this.bones.get('Jaw'), { open, round, smile } = this.mouth;
+    if (!jaw) return;
+    const move = (name: string, x: number, y: number, z: number) => { const b = this.bone(name); b.position.add(this.v.set(x, y, z).multiplyScalar(1e-5).applyQuaternion(b.quaternion)); };
+    jaw.quaternion.multiply(this.q.setFromAxisAngle(this.v.set(1, 0, 0), open * 0.26));
+    const tight = Math.max(0, round), wide = Math.max(0, -round);
+    move('LipLow', 0, -3 * tight, -1.5 * open + 1.5 * tight);
+    move('LipTop', 0, -3.5 * tight, 2 * open - tight);
+    SIDES.forEach((s, i) => { const out = i === 0 ? 1 : -1; move(`Mouth${s}`, out * (-6 * tight + 3 * wide + 3 * Math.max(0, smile)), -2 * tight + 1.5 * Math.abs(smile), -2.5 * open + 5.5 * smile); });
   }
 
   /** animate로 만든 자세 위에 목표를 k(0~1)만큼 덧씌운다. */

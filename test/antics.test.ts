@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { IDLING, pick, REACTIONS, WATCHING } from '../src/game/antics.ts';
+import { BORED, IDLING, OPENER, pick, REACTIONS, WATCHING } from '../src/game/antics.ts';
 import type { Antic, Stature } from '../src/game/antics.ts';
 import { frame } from '../src/game/postures.ts';
 
-const all = [...new Set<Antic>([...Object.values(WATCHING), ...Object.values(IDLING), ...Object.values(REACTIONS).flat()])];
+const all = [...new Set<Antic>([...Object.values(WATCHING), ...Object.values(IDLING), ...Object.values(BORED), ...Object.values(OPENER), ...Object.values(REACTIONS).flat()])];
 const SIT: Stature = { seat: 0.27, chest: 0.52 }, STAND: Stature = { seat: null, chest: 0.668 };
 const bodies = (a: Antic) => [SIT, STAND].filter(b => a.only !== (b.seat === null ? 'sit' : 'stand'));
 
@@ -24,6 +24,18 @@ describe('구경꾼의 동작', () => {
       const span = a.time[0], at = (t: number) => { const p = a.pose(frame(0, 0, 0, 1.7), me, t, span); return [p.hands?.[0]?.at, p.hands?.[1]?.at, p.hip].filter(v => v) as THREE.Vector3[]; };
       for (let t = 0; t < span; t += 1 / 60) at(t).forEach((p, i) => { const d = p.distanceTo(at(t + 1 / 60)[i]); expect(d, String(all.indexOf(a))).toBeLessThan(0.06); });
     }
+  });
+  it('제자리에서 도는 동작은 처음 쪽을 보며 시작하고 끝난다', () => {
+    for (const a of all) if (a.turn) for (const span of a.time) { expect(a.turn(0, span)).toBeCloseTo(0); expect(Math.abs(Math.sin(a.turn(span, span) / 2))).toBeLessThan(1e-6); }
+  });
+  it('휘파람은 동작이 끝나기 전에 다 분다', () => {
+    for (const a of all) for (const t of a.whistle ?? []) expect(t).toBeLessThan(a.time[0] - 0.3);
+  });
+  it('파도타기는 순서가 빠른 사람부터 팔을 올린다', () => {
+    const wave = OPENER.win!, peak = (order: number) => { let best = 0, when = 0; for (let t = 0; t < 2.2; t += 0.05) { const y = wave.pose(frame(0, 0, 0, 1.7), { ...STAND, order }, t, 4).hands![1]!.at.y; if (y > best + 1e-6) { best = y; when = t; } } return when; };
+    const peaks = [0, 1, 2, 3, 4].map(peak);
+    expect(peaks).toEqual([...peaks].sort((a, b) => a - b));
+    expect(new Set(peaks).size).toBe(5);
   });
   it('반응마다 앉은 사람과 선 사람 모두 셋 넘게 고를 수 있고, 직전 것은 다시 하지 않는다', () => {
     for (const list of Object.values(REACTIONS)) for (const seated of [true, false]) {
