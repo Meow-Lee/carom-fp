@@ -4,7 +4,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-const SOURCES = { hoodie: 'gKLBoRsyKe', casual: 'kZ3DmIoGip', suit: 'JFrLIKqvCH', farmer: '7pn3R6hPvE', worker: 'Yg2bQZO6Hj', punk: 'BTALZymknF', rocker: 'djXoqejw6w', traveler: 'ZwF0K7WBmu' };
+const SOURCES = { hoodie: 'gKLBoRsyKe', farmer: '7pn3R6hPvE', worker: 'Yg2bQZO6Hj', punk: 'BTALZymknF', rocker: 'djXoqejw6w', traveler: 'ZwF0K7WBmu' };
 /** Punch_Left는 주먹 쥔 손 모양을 얻는 데만 쓴다 */
 const CLIPS = ['Idle_Neutral', 'Walk', 'Run', 'Punch_Left'];
 const TYPES = { 5120: Int8Array, 5121: Uint8Array, 5122: Int16Array, 5123: Uint16Array, 5125: Uint32Array, 5126: Float32Array } as const;

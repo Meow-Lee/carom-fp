@@ -35,7 +35,7 @@ import type { Feat } from './feat.ts';
 import { bodiesFor, riseFrom, takeStance } from './bridge.ts';
 import type { Stand } from './bridge.ts';
 import { frameOf, pushAcross, spotAt, topPose, topYaw } from './overhead.ts';
-import { AI_LOOK, playerLooks } from './people.ts';
+import { aiLook, playerLooks } from './people.ts';
 import { Playback } from './playback.ts';
 import type { Net } from './net.ts';
 import { atFridge, BENCH, blendPose, FRIDGE, stancePose, ROOM, standBehind, standingPose, TABLE_EDGE, viewOf, VIEWS, walk, WALKWAY } from './player.ts';
@@ -419,7 +419,7 @@ export class Game {
 
   /** AI와의 새 경기를 처음 배치에서 시작한다. 이어서 다시 하면 선공을 바꾼다. */
   newMatch(): void {
-    const { kind, rules, target } = this.settings, you = this.bot && this.me === 0 ? 1 : 0, names = you === 0 ? ['나', 'AI'] : ['AI', '나'], looks = names.map(n => n === 'AI' ? AI_LOOK : 'hoodie');
+    const { kind, rules, target } = this.settings, you = this.bot && this.me === 0 ? 1 : 0, names = you === 0 ? ['나', 'AI'] : ['AI', '나'], looks = names.map(n => n === 'AI' ? aiLook(this.settings.venue) : 'hoodie');
     this.quit();
     this.match = newMatch(kind, rules, names.map(name => ({ name, target: target[kind] })));
     const { yaw, ...at } = SPAWNS[you];

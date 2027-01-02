@@ -63,11 +63,18 @@ npm run check:four     # 네 브라우저로 4인 개인전, 도중에 빠지기
 - 벽의 점수판은 `src/game/board.ts`가 캔버스에 그리고, 경기 상태가 바뀔 때만 다시 그린다. 모양은 `check-pose.ts <폴더> 이름 board`로 본다.
 - 사람 모델은 Quaternius의 CC0 모델을 `scripts/build-people.ts`로 줄인 것이다. 출처는 `public/models/LICENSE.md`에 있다. 앉기, 엎드리기, 마시기, 춤은 코드로 관절을 움직인다(`people.ts`, `postures.ts`).
 - 얼굴의 뼈 5개(`Jaw`, `LipLow`, `LipTop`, `Mouth.L`, `Mouth.R`)는 **모든 인물이 이름과 방향이 같다**(위가 z, 앞이 -y). 그래서 모델을 바꿔도 말하는 코드는 그대로 쓴다. 입의 모양(벌림, 오므림, 입꼬리)을 뼈로 옮기는 곳은 `people.ts`의 `speak`, 무엇을 할 때 어떤 모양인지는 `mouth.ts`다. 채팅은 글자의 모음을 차례로 입모양으로 바꾸므로 서버가 따로 보내는 것이 없다. 단색 인물은 입이 없는 모델이라 `build-people.ts` 다음에 `node scripts/people/face.ts`로 뼈와 단순한 입을 달고, 그림을 입은 인물은 `rig.ts`가 원본의 얼굴 무게를 살려 잇는다. 고친 뒤에는 `node scripts/check-face.ts <폴더> mouths 모습`으로 본다.
-- **서린**(`seorin.glb`)은 그림을 입은 첫 인물이고 AI의 모습이다(`people.ts`의 `AI_LOOK`). 온라인에서도 닉네임에 따라 나온다. Blender 5.3에 MPFB 2.0.18(https://extensions.blender.org/add-ons/mpfb/)을 설치하고 MakeHuman의 CC0 재료(`makehuman_system_assets_cc0.zip`)를 풀어 둔 뒤 차례로 실행한다. 1분쯤 걸린다.
+- **서린**(`seorin.glb`)은 그림을 입은 첫 인물이고 AI의 모습이다. 한옥에서만 임금이 AI를 맡는다(`people.ts`의 `aiLook`). 온라인에서도 닉네임에 따라 나온다. Blender 5.3에 MPFB 2.0.18(https://extensions.blender.org/add-ons/mpfb/)을 설치하고 MakeHuman의 CC0 재료(`makehuman_system_assets_cc0.zip`)를 풀어 둔 뒤 차례로 실행한다. 1분쯤 걸린다.
   1. `blender -b --python-exit-code 1 --python scripts/people/dress.py -- <재료 폴더> <결과 폴더> game`: 몸을 만들고 옷을 재단해 입힌다.
   2. `blender -b <결과 폴더>/dressed-game.blend --python-exit-code 1 --python scripts/people/paint.py -- <재료 폴더> <결과 폴더> game`: 면을 줄이고 붓질한 듯한 그림 한 장을 굽는다.
   3. `node scripts/people/rig.ts <결과 폴더>/seorin-game.json <결과 폴더>/seorin-game.glb public/models/seorin.glb`: 게임의 뼈에 잇는다. 뼈 이름은 `hoodie.glb`와 같고, 손목이 꼬이지 않게 아래팔을 나누어 비트는 뼈(`Twist1`, `Twist2`)가 더 있다.
-- 내 눈에 보이는 손(초크칠, 받치는 손, 맥주)은 `hand.glb` 하나를 쥔 모양마다 굳혀 쓴다(`src/game/arm.ts`). 피부와 소매, 장갑의 색은 내 모습에서 가져와 **남이 보는 나와 같게** 한다. 모델은 `scripts/people/hand.py -- <재료 폴더> <결과 폴더>`로 만들고 `node scripts/people/rig.ts <결과 폴더>/hand.json <결과 폴더>/hand.webp public/models/hand.glb`로 잇는다.
+- **선비**(`scholar.glb`)와 **임금**(`king.glb`)은 같은 재료로 만든 조선의 두 인물이다. 옛 옷을 그대로 옮기지 않고 현대 한복으로 재단했다(좁은 소매, 무릎 길이). 재료 도구와 굽기는 서린의 `paint.py`를 함께 쓴다.
+  1. `node scripts/people/joseon-dragon.mjs <결과 폴더>/dragon.png`: 임금의 용보를 그린다.
+  2. `blender -b --python-exit-code 1 --python scripts/people/joseon-dress.py -- <재료 폴더> <결과 폴더> scholar`(또는 `king`)
+  3. `blender -b <결과 폴더>/scholar-dressed.blend --python-exit-code 1 --python scripts/people/joseon-paint.py -- <재료 폴더> <결과 폴더> <결과 폴더>/dragon.png`: 끝에 `draft`를 붙이면 그림을 거칠게 구워 모양만 빨리 보고, `cpu`를 붙이면 그래픽 카드를 쓰지 않는다. 그래픽 메모리가 모자라면 멈춘 듯 느려진다.
+  4. `node scripts/people/rig.ts <결과 폴더>/scholar-game.json <결과 폴더>/scholar.webp public/models/scholar.glb`: 모자를 뺀 키(`tall`)를 함께 적는다. 게임은 이 키로 몸의 크기를 정하고, 이름표는 모자 위에 단다.
+  - 자락과 띠의 허리 쪽은 윗옷의 아랫단과 **뼈 무게가 같아야** 하고(`waistband`), 골반 아래는 허벅지를 그대로 따라가야 한다(`sway`). 아니면 엎드릴 때 허리가 벌어지고 세러머니에서 허벅지가 천을 뚫는다. 겹치는 자락끼리는 세로줄의 각도를 맞춰야 안쪽 장이 비어져 나오지 않는다. 고친 뒤에는 `check-pose.ts`의 `places`, `forms`, `hands`, `dances`로 본다.
+  - 자락이 퍼진 만큼 엎드릴 때 큐에서 비켜선다(`people.ts`의 `SKIRT`). 아니면 쥔 큐가 천 속으로 들어간다.
+- 내 눈에 보이는 손(초크칠, 받치는 손, 맥주)은 `hand.glb` 하나를 쥔 모양마다 굳혀 쓴다(`src/game/arm.ts`). 피부와 소매, 장갑의 색은 내 모습에서 가져와(그림을 입은 인물은 `people.ts`의 `PAINTED`에 적는다) **남이 보는 나와 같게** 한다. 모델은 `scripts/people/hand.py -- <재료 폴더> <결과 폴더>`로 만들고 `node scripts/people/rig.ts <결과 폴더>/hand.json <결과 폴더>/hand.webp public/models/hand.glb`로 잇는다.
 - 인물이나 손을 고친 뒤에는 `node scripts/check-pose.ts <폴더> 이름 hands seorin`처럼 모습을 골라 본다. `chalk`는 내 손, `mine`은 엎드린 내 화면과 앞을 가려 비치는 상대다.
 - 온라인은 `server/`가 맡는다. 서버가 샷을 같은 물리로 계산해 점수와 공 위치를 정하고, 브라우저는 결과만 따른다. 주고받는 메시지는 `shared/protocol.ts`에 있다. **메시지의 모양을 바꾸면 그 파일의 `VERSION`을 올린다.** 배포 직후 예전 화면으로 접속한 사람에게 새로고침하라고 알려 준다.
 - 방장이 끊기면 다음 사람이 방장이 된다. 세 명 이상이면 기권하거나 90초 안에 돌아오지 않은 사람만 빠지고, 편이 하나만 남으면 끝난다. 치지 않는 사람의 자세는 절반만 보내 무료 한도를 아낀다.

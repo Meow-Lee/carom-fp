@@ -7,7 +7,7 @@ import { Matrix4, Quaternion, Vector3 } from 'three';
 
 const [from, painted, out] = process.argv.slice(2);
 if (!out) throw new Error('재료, 그림이 든 GLB, 결과의 경로를 차례로 적어 주세요');
-interface Source { bones: Record<string, [number[], number[]]>; tris: number[][]; uv: number[][][]; normal: number[][][]; position: number[][]; weight: Record<string, number>[]; part?: number[] }
+interface Source { bones: Record<string, [number[], number[]]>; tris: number[][]; uv: number[][][]; normal: number[][][]; position: number[][]; weight: Record<string, number>[]; part?: number[]; /** 모자를 뺀 키(m)와, 그림에서 가장 밝은 칸의 UV. 없으면 모델의 맨 위로 잰다 */ tall?: number; light?: [number, number] }
 const src: Source = JSON.parse(readFileSync(from, 'utf8'));
 const open = (path: string) => { const b = readFileSync(path), n = b.readUInt32LE(12); return { json: JSON.parse(String(b.subarray(20, 20 + n))), bin: b.subarray(28 + n) }; };
 const base = open(join(import.meta.dirname, '../../public/models/hoodie.glb')), { nodes } = base.json, all: number[] = base.json.skins[0].joints;
@@ -157,10 +157,11 @@ const addPocket = (): void => {
 };
 /** 윗니와 아랫니. 낱낱이 나누지 않고 활처럼 휜 띠로 둔다 */
 const addTeeth = (): void => {
-  const light = src.position.reduce((m, p, i) => p[2] > src.position[m][2] ? i : m, 0), k = src.tris.findIndex(t => t.includes(light)), [u, v] = src.uv[k][src.tris[k].indexOf(light)], N = 8;
-  for (const [bone, top, low, front] of [['Head', 0.009, -0.0015, 0.0115], ['Jaw', -0.004, -0.011, 0.0135]] as const) {
+  // 밝은 칸을 적어 두지 않은 서린은 은발인 정수리의 그림을 쓴다. 모자를 쓴 인물은 정수리가 검다
+  const top = src.position.reduce((m, p, i) => p[2] > src.position[m][2] ? i : m, 0), k = src.tris.findIndex(t => t.includes(top)), [u, v] = src.light ?? src.uv[k][src.tris[k].indexOf(top)], N = 8;
+  for (const [bone, high, low, front] of [['Head', 0.009, -0.0015, 0.0115], ['Jaw', -0.004, -0.011, 0.0135]] as const) {
     const first = position.length / 3;
-    for (let i = 0; i <= N; i++) for (const z of [top, low]) {
+    for (let i = 0; i <= N; i++) for (const z of [high, low]) {
       const a = (i / N - 0.5) * 2.5, out = new Vector3(Math.sin(a) * 0.0195, lip!.y + front + 0.024 * (1 - Math.cos(a)), lip!.z + z);
       position.push(...out.multiplyScalar(size).toArray()); normal.push(Math.sin(a), -Math.cos(a), 0); uv.push(u, 1 - v); who.push(names.indexOf(bone), 0, 0, 0); weight.push(255, 0, 0, 0); part.push(0);
       const dim = 1 - 0.55 * Math.abs(i / N - 0.5) * 2; color.push(...[255 * dim, 248 * dim, 232 * dim].map(Math.round), 255);
@@ -200,7 +201,7 @@ const inverse = write(Float32Array.from(names.flatMap(n => { const b = bind.get(
 const drawn = (): Buffer => { const { json, bin } = open(painted), image = json.bufferViews[json.images[0].bufferView], from = image.byteOffset ?? 0; return bin.subarray(from, from + image.byteLength); };
 const picture = store(painted.endsWith('.webp') ? readFileSync(painted) : drawn());
 const json = {
-  asset: { version: '2.0', generator: 'carom-fp people/rig' }, scene: 0, scenes: base.json.scenes, nodes, skins: [{ joints, inverseBindMatrices: inverse }], meshes: [{ primitives: [primitive] }],
+  asset: { version: '2.0', generator: 'carom-fp people/rig' }, scene: 0, scenes: base.json.scenes, nodes, skins: [{ joints, inverseBindMatrices: inverse }], meshes: [{ primitives: [primitive], ...(src.tall && { extras: { tall: src.tall / Math.max(...src.position.map(p => p[2])) } }) }],
   extensionsUsed: ['EXT_texture_webp'], extensionsRequired: ['EXT_texture_webp'], images: [{ bufferView: picture, mimeType: 'image/webp' }], textures: [{ extensions: { EXT_texture_webp: { source: 0 } } }],
   materials: [{ name: 'Person', alphaMode: 'MASK', doubleSided: true, pbrMetallicRoughness: { baseColorTexture: { index: 0 }, metallicFactor: 0, roughnessFactor: 0.85 } }], accessors, bufferViews: views, buffers: [{ byteLength: offset }],
 };

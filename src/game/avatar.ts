@@ -102,10 +102,11 @@ export class Avatar {
   }
 
   get where(): Point | null { return this.shown && this.root; }
-  /** 정수리 바로 위. 이름표를 다는 자리다. 걷거나 숨 쉴 때 머리가 까딱여도 이름표는 흔들리지 않게 몸에서 머리까지만 천천히 따라간다. */
+  /** 정수리나 모자 바로 위. 이름표를 다는 자리다. 걷거나 숨 쉴 때 머리가 까딱여도 이름표는 흔들리지 않게 몸에서 머리까지만 천천히 따라간다. */
   crown(dt: number): V | null {
     if (!this.shown) { this.top = null; return null; }
     const { yaw } = this.shown, root = toThree(this.root.x, this.root.y, 0), top = (this.person?.at('Head') ?? toThree(this.shown.x, this.shown.y, this.shown.z - 0.06 * this.height)).add(toThree(Math.cos(yaw) * 0.03, Math.sin(yaw) * 0.03, 0.17).multiplyScalar(this.height)).sub(root);
+    top.y += this.person?.hat ?? 0;
     this.top = this.top ? this.top.lerp(top, Math.min(1, dt * 14)) : top;
     return root.add(this.top);
   }
@@ -291,7 +292,8 @@ export class Avatar {
     const h = this.height, yaw = Math.atan2(toButt.z, -toButt.x), f = frame(0, 0, yaw, h), own = frame(0, 0, s.facing, h);
     const bend = ease((this.settle - 0.2) / 0.6), reach = ease((this.settle - 0.45) / 0.55);
     const hip = toThree(s.hip.x, s.hip.y, s.hip.z), neck = toThree(s.neck.x, s.neck.y, s.neck.z), feet = toThree(s.feet.x, s.feet.y, 0);
-    const m = s.left ? -1 : 1, { raised } = s;
+    const m = s.left ? -1 : 1, { raised } = s, clear = f.dir(-m, 0, 0).multiplyScalar(person.skirt);
+    hip.add(clear); feet.add(clear);
     // 선 자세는 큐를 쥔 쪽 발을 뒤로 뺀다. 나무틀에 오르면 한 발만 바닥을 딛는다
     const sole = (leg: 0 | 1) => raised?.leg === leg ? toThree(s.hip.x + raised.by.x, s.hip.y + raised.by.y, s.hip.z + raised.by.z)
       : raised ? own.at(0, ANKLE, 0).add(feet) : own.at(leg ? 0.075 : -0.075, ANKLE, (leg ? -0.1 : 0.1) * m).add(feet);

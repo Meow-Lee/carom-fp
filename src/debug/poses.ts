@@ -59,7 +59,7 @@ export async function draw(sheet: 'places' | 'motion' | 'heights' | 'mine' | 'fo
   const scene = new Scene(canvas);
   scene.setTable(SETUPS.three);
   scene.hideCue();
-  scene.setLook(['mine', 'chalk', 'hands'].includes(sheet) ? look : 'suit');
+  scene.setLook(['mine', 'chalk', 'hands'].includes(sheet) ? look : 'rocker');
   const rival = (height: number) => scene.setRivals([{ seat: 1, name: '상대', height, look }]);
   while (!(scene as any).people) await new Promise(ok => setTimeout(ok, 50));
 

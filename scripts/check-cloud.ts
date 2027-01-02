@@ -38,7 +38,7 @@ let cloud = await startCloud(data, undefined, ['--var', 'UPDATE_KEY:test-key']);
 try {
   const page = await fetch(cloud.url.replace('localhost', '127.0.0.1'));
   expect(page.headers.get('content-security-policy')?.includes("frame-ancestors 'none'"), '화면 파일과 보안 헤더');
-  expect((await fetch(`${page.url}models/suit.glb`)).headers.get('content-type')?.includes('gltf'), '사람 모델 파일');
+  expect((await fetch(`${page.url}models/king.glb`)).headers.get('content-type')?.includes('gltf'), '사람 모델 파일');
   expect((await fetch(`${page.url}data/carom.db`)).status === 404, '없는 파일은 404');
   const from = (origin: string) => new Promise<boolean>(ok => {
     const ws = new WebSocket(page.url.replace('http', 'ws') + 'ws', { origin });

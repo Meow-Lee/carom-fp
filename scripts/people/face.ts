@@ -4,8 +4,8 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Matrix4, Quaternion, Vector3 } from 'three';
 
-const WHO = ['hoodie', 'casual', 'suit', 'farmer', 'worker', 'punk', 'rocker', 'traveler'];
-/** 기준 자세의 자리(m). 위는 z, 앞은 -y. 여덟 명의 머리 모양이 거의 같아 함께 쓴다 */
+const WHO = ['hoodie', 'farmer', 'worker', 'punk', 'rocker', 'traveler'];
+/** 기준 자세의 자리(m). 위는 z, 앞은 -y. 여섯 명의 머리 모양이 거의 같아 함께 쓴다 */
 const BONES: [string, string, [number, number, number]][] = [['Jaw', 'Head', [0, -0.06, 1.622]], ['LipLow', 'Jaw', [0, -0.155, 1.599]], ['LipTop', 'Head', [0, -0.155, 1.603]], ['Mouth.L', 'Head', [0.025, -0.15, 1.601]], ['Mouth.R', 'Head', [-0.025, -0.15, 1.601]]];
 /** 다문 입의 가운데 높이와 반너비, 얼굴 앞면에서 턱을 따라 움직이기 시작하는 높이와 다 따라가는 높이 */
 const MOUTH = { z: 1.601, half: 0.025 }, HINGE = { top: 1.614, low: 1.577 };
